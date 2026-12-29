@@ -13,7 +13,7 @@ TC=build/toolchain; [ -x "$TC/llvm/bin/clang-cl.exe" ] && [ -x "$TC/python/pytho
 [ -e "$O" ] && die "$O is already there: move it away first"
 mkdir -p "$O/sdk/include/kz" "$O/sdk/game" "$O/sdk/lib" "$O/sdk/shaders" "$O/tools/spurecomp" "$O/toolchain" "$O/UPDATE AND GAME DATA HERE" || exit 1
 set -e
-cp "$B/K3XPC.exe" "$B/K3XPC Skip Launcher.exe" "$O/"; cp "$B/K3XPC.lib" "$O/sdk/lib/"
+cp "$B/K3XPC.exe" "$B/K3XPC Skip Launcher.exe" "$O/"; cp "$B/K3XPC.lib" "$O/sdk/lib/"; cp recomplauncher.json "$O/"
 for f in README THIRD_PARTY; do sed 's/$/\r/' tools/package/$f.txt > "$O/$f.txt"; done
 sed 's/\r*$/\r/' tools/package/data_folder_note.txt > "$O/UPDATE AND GAME DATA HERE/READ ME - WHAT GOES HERE.txt"   # the launcher writes the same note when it is missing (launcher_data.inc)
 cp runtime/include/kz/*.h "$O/sdk/include/kz/"
