@@ -82,11 +82,18 @@ void scan(const fs::path& d, int depth, Scan& out) {
         if (depth < 4) scan(x, depth + 1, out);
     }
 }
+fs::path given_game, given_update, given_dlc[4]; // --game, --update, --dlc1 to --dlc3: the player's files by their paths; what is not given is looked for in the data folder
 struct Found { fs::path disc; Sfo sfo; std::vector<fs::path> updates, isos; };
 Found find_in(const fs::path& folder) {
     Scan sc; if (may_be_update(folder)) sc.updates.push_back(folder); scan(folder, 1, sc); Found f; f.updates = sc.updates; f.isos = sc.isos;
     for (const fs::path& d : sc.discs) { Sfo s; if (!read_sfo(d / "PS3_GAME/PARAM.SFO", s)) continue; if (f.disc.empty() || (game_version(s.title_id) && !game_version(f.sfo.title_id))) { f.disc = d; f.sfo = s; } } // a disc K3XPC knows first
     return f;
+}
+// The same for the paths given: the game's folder (or its PS3_GAME) or .iso, and the update's folder (or its USRDIR, or a folder that holds the update)
+Found find_copy(const fs::path& folder) {
+    Found f; std::error_code ec; if (given_game.empty() && given_update.empty()) return find_in(folder);
+    if (given_game.empty()) f = find_in(folder); else if (fs::is_regular_file(given_game, ec)) f.isos = { given_game }; else { const fs::path p = find_ps3_game(given_game); f = find_in(p.empty() ? given_game : p.parent_path()); }
+    f.updates = find_in(given_update.empty() ? folder : given_update.filename() == L"USRDIR" ? given_update.parent_path() : given_update).updates; return f;
 }
 // The disc as an .iso, for players who have it that way: looked for in the same places, and used when there is no game folder there. Decrypted ones only; about any other, `problem` says what is wrong.
 struct Iso { fs::path file; Sfo sfo; std::string problem; };
@@ -186,9 +193,9 @@ void save_folder(const fs::path& p = chosen_game) {
 void check() {
     const int serial = ++check_serial; { std::lock_guard g(info_lock); info = {}; info.status = Status::checking; }
     std::thread([serial] { try {
-        Info r; ensure_data_folder(); const Found f = find_in(data_folder); std::vector<fs::path> folders;
+        Info r; if (given_game.empty() || given_update.empty()) ensure_data_folder(); const Found f = find_copy(data_folder); std::vector<fs::path> folders; const fs::path& beside = given_update.empty() ? data_folder : given_update; // beside: where the added data and map packs may lie, too
         if (!f.disc.empty()) { r.folder = f.disc; r.ps3_game = f.disc / "PS3_GAME"; r.sfo = f.sfo; folders = f.updates; r.from_data_folder = true; }
-        else if (!chosen_game.empty() && !find_ps3_game(chosen_game).empty()) { r.ps3_game = find_ps3_game(chosen_game); r.folder = r.ps3_game.parent_path(); read_sfo(r.ps3_game / "PARAM.SFO", r.sfo); folders = updates_near(r.folder); }
+        else if (given_game.empty() && !chosen_game.empty() && !find_ps3_game(chosen_game).empty()) { r.ps3_game = find_ps3_game(chosen_game); r.folder = r.ps3_game.parent_path(); read_sfo(r.ps3_game / "PARAM.SFO", r.sfo); folders = updates_near(r.folder); }
         if (r.ps3_game.empty() || (r.from_data_folder && !game_version(r.sfo.title_id))) if (const Iso i = find_iso(f.isos); !i.file.empty() && (r.ps3_game.empty() || (i.problem.empty() && game_version(i.sfo.title_id)))) {
             std::string why = i.problem; fs::path at; if (why.empty()) if (at = iso_open(i.file, why); at.empty()) why = SYSTEM + std::string(" could not open \"") + utf8(i.file.filename()) + "\" (" + why + "). Unpack it into a folder in the DATA FOLDER, then SCAN AGAIN.";
             r.iso = i.file; folders = f.updates; if (at.empty()) { r.status = Status::iso_problem; r.detail = why; kz_log("launcher: %s", why.c_str()); if (game_version(i.sfo.title_id)) r.sfo = i.sfo; } else { r.folder = at; r.ps3_game = at / "PS3_GAME"; r.sfo = i.sfo; r.from_data_folder = true; } }
@@ -198,9 +205,10 @@ void check() {
         const Picked p = pick(fit, r.sfo.title_id); const Update& u = p.update;
         r.update = u.folder; r.update_sfo = u.sfo; r.have_update = p.found && (u.eboot == EbootState::ok || u.sfo.app_ver == kGameRequired.app_ver); if (p.found && p.data.folder != u.folder) r.data = p.data.folder;
         for (const fs::path& x : folders) { Sfo s; read_sfo(x / "PARAM.SFO", s); kz_log("launcher: update folder %s: %s %s%s", utf8(x).c_str(), s.title_id.empty() ? "no PARAM.SFO" : s.title_id.c_str(), s.app_ver.c_str(), x == u.folder ? u.eboot == EbootState::ok ? ", its EBOOT is 1.14's" : u.eboot == EbootState::encrypted ? ", its EBOOT is encrypted" : u.eboot == EbootState::missing ? ", no EBOOT" : ", its EBOOT is another one" : ""); }
-        if (p.found) look_added(u.folder / "USRDIR", r.added); if (r.added.file.empty()) find_added(data_folder, 4, r.added); // the update's own first
+        if (p.found) look_added(u.folder / "USRDIR", r.added); if (r.added.file.empty()) find_added(beside, 4, r.added); // the update's own first
         kz_log("launcher: the update's added data: %s", !r.added.file.empty() ? utf8(r.added.file).c_str() : r.added.odd ? "damaged or something else" : r.added.locked ? "still encrypted" : "not there");
-        find_dlc(data_folder, 4, r.dlc); if (!r.from_data_folder && !r.folder.empty()) find_dlc(r.folder.parent_path(), 2, r.dlc); // beside a game chosen with an earlier launcher too, as with its updates
+        for (const fs::path& g : given_dlc) if (int is = 0; !g.empty() && dlc_check(g, is) == PackState::whole && r.dlc.file[is].empty()) r.dlc.file[is] = g; // whatever slot it was given in
+        find_dlc(beside, 4, r.dlc); if (!r.from_data_folder && !r.folder.empty()) find_dlc(r.folder.parent_path(), 2, r.dlc); // beside a game chosen with an earlier launcher too, as with its updates
         for (int n = 1; n <= 9; n++) if (!r.dlc.file[n].empty() || r.dlc.locked[n] || r.dlc.odd[n]) kz_log("launcher: map pack %d: %s", n, !r.dlc.file[n].empty() ? utf8(r.dlc.file[n]).c_str() : r.dlc.locked[n] ? "still encrypted, not used" : "damaged or not Killzone 3's, not used");
         const bool papers = u.sfo.title_id == r.sfo.title_id && u.sfo.app_ver == kGameRequired.app_ver; const std::string called = u.sfo.title_id.empty() ? "has no PARAM.SFO" : "says it is version " + (u.sfo.app_ver.empty() ? std::string("?") : u.sfo.app_ver) + (u.sfo.title_id != r.sfo.title_id ? " of " + u.sfo.title_id : ""), name = "\"" + utf8(u.folder.filename()) + "\"";
         if (r.status == Status::iso_problem) {} // said already
@@ -227,3 +235,55 @@ void check() {
         std::lock_guard g(info_lock); if (serial == check_serial) info = r;
     } catch (const std::exception& e) { kz_log("launcher: looking through %s failed: %s", utf8(data_folder).c_str(), e.what()); Info r; r.status = Status::no_game; std::lock_guard g(info_lock); if (serial == check_serial) info = r; } }).detach();
 }
+
+// ---- the build, as the window and --prepare start and show it
+std::unique_ptr<GameBuild> new_build(const Info& i, bool shaders_only) {
+    auto b = std::make_unique<GameBuild>(); b->root = root; b->eboot = i.eboot; b->disc = i.folder; b->out = root / "game"; b->gpu = root / "userdata/gpu"; b->shaders_only = shaders_only; b->jobs = build_threads; std::copy(std::begin(i.dlc.file), std::end(i.dlc.file), b->dlc);
+    std::error_code ec; fs::create_directories(b->out, ec); return b;
+}
+float build_part(const GameBuild& b) { // how much of it is done, 0 to 1
+    const BuildStage s = b.stage; const uint32_t d = b.done, n = b.total; const float from = b.shaders_only ? .03f : .70f;
+    return s == BuildStage::compile && n ? 0.08f + 0.58f * d / n : s == BuildStage::link ? 0.67f : s == BuildStage::shaders ? from : s == BuildStage::pipelines ? from + (n ? (1 - from) * d / n : 0) : s == BuildStage::spu ? 0.05f : s == BuildStage::ppu ? 0.03f : 0.01f;
+}
+std::wstring build_says(const GameBuild& b) {
+    static const wchar_t* names[] = { L"", L"Checking the EBOOT", L"Translating the game's code", L"Translating the SPU programs", L"Compiling", L"Linking", L"Collecting the shaders from your copy", L"Preparing the shaders for your graphics card", L"Done", L"Failed", L"Cancelled" };
+    const BuildStage s = b.stage; const uint32_t d = b.done, n = b.total; return names[(int)s] + (s == BuildStage::compile ? L"  " + std::to_wstring(d) + L" of " + std::to_wstring(n) + L" files" : s == BuildStage::pipelines && n ? L"  " + std::to_wstring(d) + L" of " + std::to_wstring(n) : std::wstring());
+}
+
+// ---- without the window: what is wrong, for a program that started this one. Each has an exit code of its own (docs/LAUNCHER.md, recomplauncher.json)
+struct Trouble { int code; std::string input, text; }; // input: which of the player's files it is about: game, update, dlc1 to dlc3
+std::string plain(std::string s) { // the window's words without its buttons
+    static const std::pair<const char*, const char*> words[] = { { "\n", " " }, { ", then SCAN AGAIN", "" }, { " Then SCAN AGAIN.", "" }, { " in the DATA FOLDER", "" }, { "Put the game (", "Choose the game (" }, { "put the game here as a folder", "choose the game as a folder" } };
+    for (auto& [a, b] : words) for (size_t at; (at = s.find(a)) != std::string::npos;) s.replace(at, strlen(a), b); return s;
+}
+#pragma clang diagnostic push
+#pragma clang diagnostic error "-Wswitch" // as status_line: every status says what is missing
+Trouble trouble(const Info& i) {
+    const std::string discs = "USA BCUS98234, Europe BCES01007 or Asia BCAS25008";
+    switch (i.status) {
+    case Status::no_folder: case Status::no_game: return { 20, "game", "Killzone 3 was not found there. Choose the folder that holds PS3_GAME, or a decrypted .iso (" + discs + ")." };
+    case Status::iso_problem: return { 21, "game", plain(i.detail) };
+    case Status::other_disc: return { 22, "game", "This disc is " + i.sfo.title_id + ", not one K3XPC knows. It needs Killzone 3 (" + discs + ")." };
+    case Status::bad_archive: return { 23, "game", plain(i.detail) };
+    case Status::no_update: return { 24, "update", i.detail.empty() ? "Update 1.14 was not found there. Choose its extracted folder, the one that holds USRDIR." : "This is not update 1.14: " + plain(i.detail) + "." };
+    case Status::no_update_data: if (!i.detail.empty()) return { 35, "", "Putting the update together failed: " + plain(i.detail) };
+        return { 25, "update", "The update's patches are missing: patch_data_ps3_sp and patch_data_ps3_mp must be in its USRDIR. Extract update 1.14 again." };
+    case Status::no_added_data: return { 26, "update", i.added.odd ? "The update's added_data_ps3.psarc is damaged or a different file." : i.added.locked ? "The update's added_data_ps3.psarc.edat is still encrypted. K3XPC needs it decrypted, as USRDIR\\added_data_ps3.psarc." : "The update's added data is missing. K3XPC needs it decrypted, as USRDIR\\added_data_ps3.psarc." };
+    case Status::no_eboot: return { 27, "update", "Update 1.14 has no EBOOT.elf. K3XPC needs its EBOOT decrypted, as USRDIR\\EBOOT.elf." };
+    case Status::encrypted: return { 28, "update", "The update's EBOOT is still encrypted. K3XPC needs it decrypted, as USRDIR\\EBOOT.elf." };
+    case Status::not_elf: return { 29, "update", "The update's EBOOT.elf is not a PS3 program." };
+    case Status::other_copy: return { 29, "update", "This EBOOT.elf is not the one of Killzone 3's update 1.14." };
+    case Status::checking: case Status::combining: case Status::building: case Status::build_failed: case Status::ready: break;
+    case Status::needs_build: return { 31, "", "The game code has not been built for this copy and this version of K3XPC yet. Run the setup again." };
+    case Status::needs_shaders: return { 31, "", "The shaders have not been prepared yet. Run the setup again." };
+    }
+    return { 0, "", "" };
+}
+#pragma clang diagnostic pop
+// The map packs given must be some: the window leaves out what it cannot use, but here the player chose that very file
+Trouble dlc_trouble() {
+    for (int n = 1; n <= 3; n++) if (int is = 0; !given_dlc[n].empty()) if (const PackState s = dlc_check(given_dlc[n], is); s != PackState::whole)
+        return { 30, "dlc" + std::to_string(n), s == PackState::encrypted ? "This map pack is still encrypted. K3XPC needs it decrypted." : "This file is damaged or not a map pack of Killzone 3." };
+    return { 0, "", "" };
+}
+Status checked() { check(); for (;; Sleep(10)) { std::lock_guard g(info_lock); if (info.status != Status::checking && info.status != Status::combining) return info.status; } } // check, and wait for what it finds

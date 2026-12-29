@@ -23,6 +23,16 @@ Asked for by the user on 28 December 2026: optional, and their shaders are only 
   Matches to the end on both, then on to the next map: no fault. Kills with 8 recruits: The Junkyard 93 in 15 minutes; Tharsis Depot 24 in 6 minutes beside 30 on Blood Gracht and 35 on Mobile Factory, but only 17 in 11 and 12 in 15 in
   two other matches: the bots keep apart there more. Why the game leaves the two out is not known.
 
+## Without the window
+For launchers and scripts; without these arguments nothing is different. The player's files by their paths instead of the data folder: `--game=PATH` (the folder with PS3_GAME, or the .iso), `--update=PATH` (the update's folder, or
+one that holds it), `--dlc1=FILE` to `--dlc3=FILE` (a map pack each, in any order). What is not given is looked for in the data folder. The checks are the window's.
+- `K3XPC.exe --prepare ..`: checks the copy, builds the game code and prepares the shaders, with lines `progress 0.42 Compiling ..` on the console. Ready already: ends at once with 0. It can be ended at any time and started again.
+- `K3XPC.exe --play ..`: straight into the game, as the skip launcher.
+- `RECOMPLAUNCHER=1` (RecompLauncher sets it; `recomplauncher.json` is its file): no update check, no update button, and `--play` never opens the window: when something is missing it ends with one of these codes.
+
+Exit codes: 20 no game, 21 the .iso, 22 another disc, 23 data_ps3.psarc, 24 no update 1.14, 25 its patches, 26 its added data, 27 no EBOOT.elf, 28 EBOOT encrypted, 29 another EBOOT, 30 a map pack given is of no use (`--prepare` only),
+31 not built yet (`--play` only), 32 building failed, 33 preparing the shaders failed, 34 another `--prepare` is running, 35 its folder cannot be written to. What is wrong with a file is said as `wrong-input game|update|dlcN WHY`, too.
+
 ## Look
 A red hologram on black as the PS3's own menus: list on the left between glowing brackets, scan lines, sparks. Every shape is our own; the picture behind it is the player's PIC1. What moves is worked out on the CPU into
 a 320x180 picture (half a millisecond), without gradient brushes (K2XPC's issue 25: their transparency did nothing on a player's PC).
