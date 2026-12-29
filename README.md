@@ -4,6 +4,8 @@
 
 From the maker of [K2XPC](https://github.com/dodoflump/K2XPC), the Killzone 2 port.
 
+<a href="https://recomplauncher.com/game/k3xpc"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 ![Campaign progress: 100 %, beaten from start to finish](assets/campaign_progress.svg)
 
 The whole campaign has been played through on K3XPC, from the first mission to the last.

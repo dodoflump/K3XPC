@@ -60,8 +60,8 @@ constexpr uint32_t RED = 0xFF3A28, DIM = 0xB3281C, HOT = 0xFFF3CC, AMBER = 0xFFB
 
 // UPDATE (updater.h). The launcher looks up the newest release when it opens and when CHECK FOR UPDATES is pressed; downloading and installing it is the player's decision.
 Updater updater; std::thread update_thread;
-void look_for_update(bool asked = false) { if (const char* e = getenv("KZ_NO_UPDATE"); !asked && ((e && *e == '1') || !look_up)) return; updater.state = UpdateState::checking; if (update_thread.joinable()) update_thread.join(); update_thread = std::thread([] { updater.look(root); }); }
-void start_update() { if (updater.busy()) return; if (update_thread.joinable()) update_thread.join(); updater.state = UpdateState::downloading; update_thread = std::thread([] { updater.install(root); }); }
+void look_for_update(bool asked = false) { if (under_recomplauncher()) return; if (const char* e = getenv("KZ_NO_UPDATE"); !asked && ((e && *e == '1') || !look_up)) return; updater.state = UpdateState::checking; if (update_thread.joinable()) update_thread.join(); update_thread = std::thread([] { updater.look(root); }); }
+void start_update() { if (updater.busy() || under_recomplauncher()) return; if (update_thread.joinable()) update_thread.join(); updater.state = UpdateState::downloading; update_thread = std::thread([] { updater.install(root); }); }
 
 struct Ui {
     HWND hwnd = nullptr; Com<ID2D1Factory> d2d; Com<ID2D1RenderTarget> rt; Com<ID2D1HwndRenderTarget> hrt; Com<IWICBitmap> offscreen; Com<IDWriteFactory> dw; Com<IWICImagingFactory> wic; // offscreen: KZ_LAUNCHER_SHOTS, for tests
@@ -222,14 +222,14 @@ struct Ui {
         }
         if (const UpdateState u = updater.state; s != Status::building) { // UPDATE TO .. when there is one, else CHECK FOR UPDATES
             if (u == UpdateState::available || u == UpdateState::failed) { buttons.push_back({ u == UpdateState::failed ? L"TRY THE UPDATE AGAIN" : L"UPDATE TO " + wide(updater.version), [] { start_update(); } }); buttons.back().news = true; }
-            else buttons.push_back({ u == UpdateState::checking ? L"CHECKING\x2026" : L"CHECK FOR UPDATES", [this] { if (updater.state != UpdateState::checking) { asked = true; look_for_update(true); } } });
+            else if (!under_recomplauncher()) buttons.push_back({ u == UpdateState::checking ? L"CHECKING\x2026" : L"CHECK FOR UPDATES", [this] { if (updater.state != UpdateState::checking) { asked = true; look_for_update(true); } } });
             add(L"QUIT", bye); }
         focus = 0; (void)keep;                                       // a new state: its main action first
     }
     void start_build(bool shaders_only = false) {
         Info i; { std::lock_guard g(info_lock); i = info; } if (i.eboot.empty() || (build && build->stage != BuildStage::done && build->stage != BuildStage::failed && build->stage != BuildStage::cancelled && build->stage != BuildStage::idle)) return;
         if (build_thread.joinable()) build_thread.join();
-        build = std::make_unique<GameBuild>(); build->root = root; build->eboot = i.eboot; build->disc = i.folder; build->out = root / "game"; build->gpu = root / "userdata/gpu"; build->shaders_only = shaders_only; build->jobs = build_threads; std::copy(std::begin(i.dlc.file), std::end(i.dlc.file), build->dlc); std::error_code ec; fs::create_directories(build->out, ec);
+        build = new_build(i, shaders_only);
         build_started = GetTickCount64(); { std::lock_guard g(info_lock); info.status = Status::building; }
         build_thread = std::thread([b = build.get()] {
             const bool ok = game_build_run(*b); std::lock_guard g(info_lock);
@@ -279,7 +279,7 @@ struct Ui {
         line({ right, ty - 1 }, { right, ty + th + 1 }, HOT, .95f, 2); line({ right - 7, ty }, { right, ty }, HOT, .95f, 2); line({ right - 7, ty + th }, { right, ty + th }, HOT, .95f, 2);
         text(L"RUNS YOUR OWN COPY ON THIS PC", f_sub, { 66, ty + th + 10, 600, ty + th + 32 }, 0xE9A08C);
         SYSTEMTIME st; GetLocalTime(&st); wchar_t clk[16]; swprintf(clk, 16, L"%02d:%02d", st.wHour, st.wMinute); text(clk, f_clock, { W - 264, ty - 2, W - 64, ty + 34 }, HOT);
-        if (!own_version.empty()) { uint32_t vc = 0xE9A08C; std::wstring v = L"VERSION " + own_version; if (us == UpdateState::newest) { v += L"  \x2713  UP TO DATE"; vc = HOT; } else if (us == UpdateState::unknown && asked) { const std::string why = updater.error(); v += why.empty() ? L"  \x00B7  GITHUB COULD NOT BE REACHED" : L"  \x00B7  " + wide(why); vc = AMBER; }
+        if (!own_version.empty()) { uint32_t vc = 0xE9A08C; std::wstring v = L"VERSION " + own_version; if (under_recomplauncher()) v += L"  \x00B7  UPDATES COME FROM RECOMPLAUNCHER"; else if (us == UpdateState::newest) { v += L"  \x2713  UP TO DATE"; vc = HOT; } else if (us == UpdateState::unknown && asked) { const std::string why = updater.error(); v += why.empty() ? L"  \x00B7  GITHUB COULD NOT BE REACHED" : L"  \x00B7  " + wide(why); vc = AMBER; }
             const float w = measure(v, f_sub, 2000).width; text(v, f_sub, { W - 65 - w, ty + 38, W - 40, ty + 60 }, vc); }
         // the list: what there is to do. The chosen entry glows; its brackets move and are drawn every frame
         const float mx = 64, mw = 356, mh = 46; float my = std::max(150.f, 372 - buttons.size() * (mh + 5) / 2); if (buttons.size() < 5) my = 262; const float list_top = my;
@@ -321,10 +321,8 @@ struct Ui {
                 if (us == UpdateState::downloading) swprintf(b, 200, L"Downloading K3XPC %ls from GitHub   %.0f of %.0f MB", wide(updater.version).c_str(), g / 1e6, n / 1e6); else swprintf(b, 200, L"%ls", us == UpdateState::checking_file ? L"Checking the download" : us == UpdateState::unpacking ? L"Unpacking" : L"Installing");
                 say(b, HOT); say(L"Your saves, settings and game files stay as they are. K3XPC restarts by itself and shows what changed."); }
         } else if (i.status == Status::building && build) {
-            static const wchar_t* names[] = { L"", L"Checking the EBOOT", L"Translating the game's code", L"Translating the SPU programs", L"Compiling", L"Linking", L"Collecting the shaders from your copy", L"Preparing the shaders for your graphics card", L"Done", L"Failed", L"Cancelled" };
-            const BuildStage s = build->stage; const uint32_t d = build->done, n = build->total; const double el = (GetTickCount64() - build_started) / 1000.0; const bool only = build->shaders_only; const float from = only ? .03f : .70f;
-            bar(s == BuildStage::compile && n ? 0.08f + 0.58f * d / n : s == BuildStage::link ? 0.67f : s == BuildStage::shaders ? from : s == BuildStage::pipelines ? from + (n ? (1 - from) * d / n : 0) : s == BuildStage::spu ? 0.05f : s == BuildStage::ppu ? 0.03f : 0.01f);
-            wchar_t b[160]; swprintf(b, 160, L"%ls%ls   %.0f s", names[(int)s], s == BuildStage::compile ? (L"  " + std::to_wstring(d) + L" of " + std::to_wstring(n) + L" files").c_str() : s == BuildStage::pipelines && n ? (L"  " + std::to_wstring(d) + L" of " + std::to_wstring(n)).c_str() : L"", el);
+            const double el = (GetTickCount64() - build_started) / 1000.0; bar(build_part(*build));
+            wchar_t b[160]; swprintf(b, 160, L"%ls   %.0f s", build_says(*build).c_str(), el);
             say(b, HOT); say(L"This happens once: the game's code and shaders are made from your copy and compiled on this PC.");
         } else if (i.status == Status::build_failed) {
             const std::wstring w = wide(i.detail); const float each = measure(L"X", f_small, 100).height, h = std::min(measure(w, f_small, rx - lx).height, floorf(220 / each) * each); text(w, f_small, { lx, y, rx, y + h + 2 }, BAD); y += h + 6; say(L"All of it is in userdata\\k3xpc.log, in K3XPC's folder.");
@@ -429,7 +427,7 @@ static LaunchChoice run_page(bool checked = false) {
     }
     if (shots.empty()) ShowWindow(u.hwnd, SW_SHOWNORMAL);
     double next_shot = 1.0; int shot_n = 0;
-    Updater::tidy(root); look_for_update(); ensure_data_folder(); if (!checked) check(); // checked: the skip-launcher start already looked, and found something to show
+    if (!under_recomplauncher()) Updater::tidy(root); look_for_update(); ensure_data_folder(); if (!checked) check(); // checked: the skip-launcher start already looked, and found something to show
     while (!u.quit) {
         MSG m; while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
         if (u.quit || !u.rt) break;
@@ -453,12 +451,42 @@ static LaunchChoice run_page(bool checked = false) {
 LaunchChoice launcher_run(bool direct) {
     root = game_install_root(); config_file = root / "k3xpc.cfg"; load_folder();
     if (direct) { // the skip-launcher exe: the same checks without a window; when all is ready the game starts at once, else the launcher shows what is missing
-        ensure_data_folder(); check();
-        for (;;) { { std::lock_guard g(info_lock); if (info.status != Status::checking && info.status != Status::combining) { if (info.status == Status::ready) return ready_choice(); break; } } Sleep(10); }
+        if (checked() == Status::ready) { std::lock_guard g(info_lock); return ready_choice(); }
+        if (under_recomplauncher()) { std::lock_guard g(info_lock); const Trouble t = trouble(info); LaunchChoice c; c.code = t.code; kz_log("launcher: %s", t.text.c_str()); return c; } // it shows the player what the exit code means
         kz_log("launcher: skip-launcher start, but not ready: the launcher shows why");
     }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     LaunchChoice out = run_page(direct);
     CoUninitialize(); return out;
+}
+
+bool under_recomplauncher() { static const bool is = [] { const char* e = getenv("RECOMPLAUNCHER"); return e && *e == '1'; }(); return is; }
+LauncherArgs launcher_args(int argc, wchar_t** argv) {
+    LauncherArgs a; const std::pair<std::wstring, fs::path*> paths[] = { { L"--game=", &given_game }, { L"--update=", &given_update }, { L"--dlc1=", &given_dlc[1] }, { L"--dlc2=", &given_dlc[2] }, { L"--dlc3=", &given_dlc[3] } };
+    for (int i = 1; i < argc; i++) {
+        const std::wstring s = argv[i]; bool known = s == L"--play" || s == L"--prepare"; if (s == L"--play") a.play = true; if (s == L"--prepare") a.prepare = true;
+        for (auto& [name, to] : paths) if (!s.compare(0, name.size(), name) && s.size() > name.size()) { std::error_code ec; *to = fs::absolute(s.substr(name.size()), ec).lexically_normal(); if (!to->has_filename()) *to = to->parent_path(); known = true; } // "D:\Killzone 3\" as "D:\Killzone 3"
+        if (i == 1 && !known) return {}; a.any = true; if (!known) kz_log("launcher: \"%s\" is ignored", utf8(s).c_str());
+    }
+    return a;
+}
+int launcher_prepare() {
+    root = game_install_root(); config_file = root / "k3xpc.cfg"; load_folder(); SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    auto say = [](float part, const std::string& what) { printf("progress %.3f %s\n", part, what.c_str()); fflush(stdout); };
+    auto end = [](const Trouble& t) { kz_log_flush(); if (!t.input.empty()) printf("wrong-input %s %s\n", t.input.c_str(), t.text.c_str()); printf("%s\n", t.text.c_str()); fflush(stdout); return t.code; };
+    std::error_code ec; fs::create_directories(root / "game", ec);
+    // One at a time. Windows lets go of the file however this process ends; what one that was ended half way has left is cleared by the build itself
+    const HANDLE one = CreateFileW((root / "game/setup.lock").c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    if (one == INVALID_HANDLE_VALUE) return end(GetLastError() == ERROR_SHARING_VIOLATION ? Trouble{ 34, "", "K3XPC is being set up already. Wait until that has finished." } : Trouble{ 35, "", "K3XPC cannot write to its folder " + utf8(root) + "." });
+    // The compilers it starts end with it, also when it is ended from outside: none is left to write into the next build
+    if (const HANDLE all = CreateJobObjectW(nullptr, nullptr)) { JOBOBJECT_EXTENDED_LIMIT_INFORMATION l{}; l.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; if (SetInformationJobObject(all, JobObjectExtendedLimitInformation, &l, sizeof l)) AssignProcessToJobObject(all, GetCurrentProcess()); }
+    say(0, "Checking your copy"); if (const Trouble t = dlc_trouble(); t.code) return end(t);
+    const Status s = checked(); if (s == Status::ready) { say(1, "Already built"); return 0; }
+    Info i; { std::lock_guard g(info_lock); i = info; } if (s != Status::needs_build && s != Status::needs_shaders) return end(trouble(i));
+    build = new_build(i, s == Status::needs_shaders); std::atomic<bool> threw{ false }; std::string last;
+    std::thread t([&] { try { game_build_run(*build); } catch (const std::exception& e) { { std::lock_guard g(build->lock); build->error = e.what(); } threw = true; } });
+    while (build->stage != BuildStage::done && build->stage != BuildStage::failed && !threw) { const std::wstring w = build_says(*build); if (const std::string now = utf8(w); !w.empty() && now != last) say(build_part(*build), last = now); Sleep(250); }
+    t.join(); if (build->stage == BuildStage::done) { say(1, "Ready to play"); return 0; }
+    const std::string why = build->message(); const bool shaders = build->shaders_only || why.starts_with("preparing the shaders"); return end({ shaders ? 33 : 32, "", "Setting up K3XPC failed: " + why + (shaders && why.find("ulkan") != std::string::npos ? "\nK3XPC needs a graphics card with Vulkan and a current driver. Update the graphics driver, then run the setup again." : "") });
 }

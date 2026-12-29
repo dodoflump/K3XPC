@@ -70,9 +70,10 @@ int main(int argc, char** argv) {
 #ifdef K3XPC_GUI
     // K3XPC.exe is a windowed program: started from Explorer it has nowhere to print, so its log goes to <install>/userdata/k3xpc.log.
     // Given somewhere (a redirected file, or the pipe of the launcher's own --prepare-shaders), it keeps it; --build-game from a
-    // terminal prints there.
-    if (HANDLE e = GetStdHandle(STD_ERROR_HANDLE); !e || e == INVALID_HANDLE_VALUE) {
-        if (argc >= 3 && !strcmp(argv[1], "--build-game") && AttachConsole(ATTACH_PARENT_PROCESS)) { FILE* x; freopen_s(&x, "CONOUT$", "w", stdout); freopen_s(&x, "CONOUT$", "w", stderr); }
+    // terminal prints there. RecompLauncher gives every program somewhere: a game it starts keeps its log in the file all the same.
+    bool window = argc < 2, prepare = false; for (int i = 1; i < argc; i++) { window |= !strcmp(argv[i], "--play"); prepare |= !strcmp(argv[i], "--prepare"); }
+    if (HANDLE e = GetStdHandle(STD_ERROR_HANDLE); !e || e == INVALID_HANDLE_VALUE || (window && !prepare && under_recomplauncher())) {
+        if (((argc >= 3 && !strcmp(argv[1], "--build-game")) || prepare) && AttachConsole(ATTACH_PARENT_PROCESS)) { FILE* x; freopen_s(&x, "CONOUT$", "w", stdout); freopen_s(&x, "CONOUT$", "w", stderr); }
         else {
             const auto dir = game_install_root() / "userdata"; std::error_code ec; std::filesystem::create_directories(dir, ec); keep_logs(dir);
             FILE* x; FILE* f = _wfsopen((dir / "k3xpc.log").c_str(), L"w", _SH_DENYWR); // others may read it while the game runs, but a second K3XPC cannot empty it
@@ -86,10 +87,13 @@ int main(int argc, char** argv) {
     if (argc >= 4 && !strcmp(argv[1], "--make-list")) { std::vector<std::filesystem::path> from(argv + 3, argv + argc); const int n = rsx::list_make(argv[2], from); printf("%d pipelines listed, by the hashes of their programs only\n", n); return n < 0; } // for the package
     cpu_count(); // sets the affinity asked for by tests, before there are threads
     // Without arguments: the launcher (the player's copy, the first build, Play); with them: kz2 <EBOOT.elf> [user folder]
-    std::string eboot_path, user_path; const bool direct = argc == 2 && !strcmp(argv[1], "--play"); // the skip-launcher exe
-    if (argc < 2 || direct) {
+    // --play (the skip-launcher exe), --prepare and the paths of the player's files (launcher.h) are read as Windows has them: folders of any name
+    LauncherArgs args_for_launcher; { int n = 0; if (wchar_t** w = CommandLineToArgvW(GetCommandLineW(), &n)) args_for_launcher = launcher_args(n, w); }
+    if (args_for_launcher.prepare) return launcher_prepare();
+    std::string eboot_path, user_path; const bool direct = args_for_launcher.play;
+    if (argc < 2 || args_for_launcher.any) {
         DWORD ids[2]; if (GetConsoleProcessList(ids, 2) == 1) ShowWindow(GetConsoleWindow(), SW_HIDE); // started from Explorer: nobody reads this console
-        const LaunchChoice c = launcher_run(direct); if (!c.play) return 0;
+        const LaunchChoice c = launcher_run(direct); if (!c.play) return c.code;
         eboot_path = c.eboot.string(); user_path = c.user.string();
         const auto root = game_install_root(); // the player's shaders (game_build.cpp), unless named otherwise
         if (!getenv("KZ_DISC") && !c.disc.empty()) _putenv_s("KZ_DISC", c.disc.string().c_str()); // the disc the update goes with (fs.cpp)

@@ -1,0 +1,98 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "K3XPC",
+  "repo": "dodoflump/K3XPC",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Killzone 3 disc: the folder that holds PS3_GAME, or a decrypted .iso",
+      "help": "USA (BCUS98234), Europe (BCES01007) or Asia (BCAS25008). Keep it where it is: the game plays from it.",
+      "role": "game",
+      "formats": [{ "type": "folder" }, { "type": "file", "extensions": ["iso"] }],
+      "check": { "ids": ["BCUS98234", "BCES01007", "BCAS25008"] }
+    },
+    {
+      "id": "update",
+      "label": "Update 1.14, extracted: the folder that holds USRDIR",
+      "help": "USRDIR must hold the decrypted EBOOT.elf and added_data_ps3.psarc. Keep it where it is, too.",
+      "role": "update",
+      "formats": [{ "type": "folder" }]
+    },
+    {
+      "id": "dlc1",
+      "label": "Map pack 1: dlc_1_data_ps3.psarc, decrypted",
+      "help": "Adds its maps to BOTZONE.",
+      "role": "dlc",
+      "optional": true,
+      "formats": [{ "type": "file", "extensions": ["psarc"] }]
+    },
+    {
+      "id": "dlc2",
+      "label": "Map pack 2: dlc_2_data_ps3.psarc, decrypted",
+      "help": "Adds its maps to BOTZONE.",
+      "role": "dlc",
+      "optional": true,
+      "formats": [{ "type": "file", "extensions": ["psarc"] }]
+    },
+    {
+      "id": "dlc3",
+      "label": "Map pack 3: dlc_3_data_ps3.psarc, decrypted",
+      "help": "Adds its maps to BOTZONE.",
+      "role": "dlc",
+      "optional": true,
+      "formats": [{ "type": "file", "extensions": ["psarc"] }]
+    }
+  ],
+  "prepare": {
+    "program": ["K3XPC.exe"],
+    "args": ["--prepare", "--game={input:game}", "--update={input:update}", "--dlc1={input:dlc1}", "--dlc2={input:dlc2}", "--dlc3={input:dlc3}"],
+    "label": "The game's code and shaders, built on your PC",
+    "done": [
+      "{install}/game/k3xpc_game.dll",
+      "{install}/game/k3xpc_game.stamp",
+      "{install}/game/shaders/pipelines_known.bin",
+      "{install}/userdata/gpu/driver_cache.bin"
+    ]
+  },
+  "start": {
+    "program": ["K3XPC.exe"],
+    "args": ["--play", "--game={input:game}", "--update={input:update}", "--dlc1={input:dlc1}", "--dlc2={input:dlc2}", "--dlc3={input:dlc3}"],
+    "opens": "game"
+  },
+  "saves": [
+    "{install}/userdata/dev_hdd0/home/00000001/savedata",
+    "{install}/userdata/dev_hdd0/home/00000001/trophy"
+  ],
+  "folders": {
+    "logs": [{ "path": "{install}/userdata" }],
+    "bug_reports": [{ "path": "{install}/userdata/bug_reports" }]
+  },
+  "actions": [
+    { "id": "bug_reports", "label": "Open Bug Reports Folder", "help": "The pictures and recordings F9 makes in the game. Please don't post the recordings: they contain parts of the game.", "open": "bug_reports" }
+  ],
+  "exit_codes": {
+    "20": "Killzone 3 was not found where it was. Choose your copy again on the game's page.",
+    "21": "The .iso of Killzone 3 cannot be used: it is still encrypted, incomplete or could not be opened.",
+    "22": "This is not a disc of Killzone 3 that K3XPC knows. It needs BCUS98234, BCES01007 or BCAS25008.",
+    "23": "The game's data_ps3.psarc is missing, damaged or still encrypted.",
+    "24": "Update 1.14 was not found where it was. Choose its extracted folder again on the game's page.",
+    "25": "The update's patches are missing: patch_data_ps3_sp and patch_data_ps3_mp must be in its USRDIR.",
+    "26": "The update's added data is missing, damaged or still encrypted. K3XPC needs it as USRDIR\\added_data_ps3.psarc.",
+    "27": "The update's decrypted EBOOT is missing. K3XPC needs it as USRDIR\\EBOOT.elf.",
+    "28": "The update's EBOOT is still encrypted. K3XPC needs it decrypted, as USRDIR\\EBOOT.elf.",
+    "29": "The update's EBOOT.elf is not the one of Killzone 3's update 1.14.",
+    "31": "The game has not been built for this copy and this version yet. Set it up again on the game's page.",
+    "35": "K3XPC could not write to its folder. Is the drive full, or the folder read-only?"
+  },
+  "system": {
+    "windows": { "version": "10" },
+    "minimum": {
+      "os": "Windows 10 or 11 (64-bit)",
+      "cpu": "A processor with AVX2 (2013 or newer)",
+      "cpu_features": ["avx2"],
+      "gpu": "A graphics card with Vulkan and a current driver",
+      "storage": "About 1.5 GB of free space plus your game files"
+    }
+  }
+}
