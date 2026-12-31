@@ -105,9 +105,42 @@ bool pad_xbox_prompts() {
     if (int k = last_kind) return k >= 2; static std::atomic<u64> next; static std::atomic<bool> x; if (u64 t = GetTickCount64(); t >= next) { next = t + 1000; x = dualshocks() == 0 && xinput_at(0) >= 0; } return x;
 }
 static void zones(PadState& p) { stick_zone(p.lx, p.ly, gfx_get(GFX_ZONE_LEFT)); stick_zone(p.rx, p.ry, gfx_get(GFX_ZONE_RIGHT)); } // LEFT and RIGHT STICK DEADZONE, for every kind of controller: all are read through here
+#if KZ_GAME == 3
+// One gate per physical controller slot, before split-screen routing or menu input.
+// Keep pressure and digital bits in agreement; while down, retain real analog pressure.
+constexpr int trigger_gap(int percent) { return std::clamp((percent + 2) / 4, 2, 5); }
+constexpr bool trigger_down(int raw, int percent, bool was) {
+    return was ? raw * 100 > (percent - trigger_gap(percent)) * 255
+               : raw * 100 >= percent * 255;
+}
+static_assert(!trigger_down(38, 15, false) && trigger_down(39, 15, false));
+static_assert(trigger_down(29, 15, true) && !trigger_down(28, 15, true));
+static_assert(!trigger_down(29, 15, false) && !trigger_down(0, 8, true));
+static_assert(trigger_down(21, 8, false) && trigger_down(16, 8, true) && !trigger_down(15, 8, true));
+static_assert(trigger_down(153, 60, false) && !trigger_down(140, 60, true));
+static void trigger_gate(int port, int source, int count, PadState* p) {
+    struct Gate { int source = -1, count = -1, percent = 0; bool l = false, r = false; };
+    static Gate states[7]; static std::mutex m;
+    if (port < 0 || port >= 7) return;
+    std::lock_guard g(m); auto& s = states[port];
+    const int percent = std::clamp(gfx_get(GFX_TRIGGER_THRESHOLD), 8, 60);
+    if (!p) { s = {}; return; }
+    if (s.source != source || s.count != count || s.percent != percent) s = { source, count, percent };
+    s.l = trigger_down(p->l2, percent, s.l);
+    s.r = trigger_down(p->r2, percent, s.r);
+    p->l2 = s.l ? p->l2 : 0; p->r2 = s.r ? p->r2 : 0;
+    p->d2 = (u8)((p->d2 & ~3) | (s.l ? 1 : 0) | (s.r ? 2 : 0));
+}
+#endif
 static bool port_read2(int port, PadState& p, bool* used = nullptr) {
-    int n = dualshocks(); if (port < n) { const bool r = ds4_get(port, p); if (r) zones(p); if (r && doing(port, p)) { last_kind = 1; if (used) *used = true; } return r; }
-    int u = xinput_at(port - n); const bool r = u >= 0 && xinput_read(u, p); if (r) zones(p); if (r && doing(port, p)) { last_kind = xinput_kind(u); if (used) *used = true; } return r;
+    const int n = dualshocks(); const bool ps = port < n;
+    const int u = ps ? port : xinput_at(port - n);
+    const bool r = ps ? ds4_get(u, p) : u >= 0 && xinput_read(u, p);
+#if KZ_GAME == 3
+    trigger_gate(port, ps ? u : u + 8, n, r ? &p : nullptr);
+#endif
+    if (r) { zones(p); if (doing(port, p)) { last_kind = ps ? 1 : xinput_kind(u); if (used) *used = true; } }
+    return r;
 }
 bool pad_host_state(PadState& p) { // every controller now, for a menu of the port while the game stands still
     p = {}; if (getenv("KZ_PAD") || getenv("KZ_PAD_LIVE")) { script_read(p); live_read<0>(p); zones(p); if (!getenv("KZ_PAD_REAL")) return true; }
