@@ -17,6 +17,7 @@
 #include <shlobj.h>
 #include <shellapi.h>
 #include <xinput.h>
+#include "sdl_pad.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -384,6 +385,18 @@ struct Ui {
     void pad() {
         XINPUT_STATE s; WORD held = 0; float sx = 0; const double now_s = now();
         for (DWORD u = 0; u < 4; u++) if (now_s < pad_look[u]) continue; else if (XInputGetState(u, &s) != ERROR_SUCCESS) pad_look[u] = now_s + 1.5; else { held |= s.Gamepad.wButtons; if (std::abs(s.Gamepad.sThumbLX) > std::abs(sx)) sx = s.Gamepad.sThumbLX; } // asking for a controller that is not there is slow: every 1.5 s
+        for (int i = 0; i < 4; ++i) {
+            PadState p;
+            if (!sdl_pad_read(i, p)) continue;
+            if (p.d1 & 16) held |= XINPUT_GAMEPAD_DPAD_UP;
+            if (p.d1 & 32) held |= XINPUT_GAMEPAD_DPAD_RIGHT;
+            if (p.d1 & 64) held |= XINPUT_GAMEPAD_DPAD_DOWN;
+            if (p.d1 & 128) held |= XINPUT_GAMEPAD_DPAD_LEFT;
+            if (p.d2 & 64) held |= XINPUT_GAMEPAD_A;
+            if (p.d2 & 32) held |= XINPUT_GAMEPAD_B;
+            const float x = float((int(p.lx) - 128) * 256);
+            if (std::abs(x) > std::abs(sx)) sx = x;
+        }
         const WORD down = held & ~pad_last; pad_last = held; if (down || std::abs(sx) > 16000) by_pad = true;
         if (down & (XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_DPAD_UP)) move(-1); if (down & (XINPUT_GAMEPAD_DPAD_RIGHT | XINPUT_GAMEPAD_DPAD_DOWN)) move(1);
         const float st = sx > 16000 ? 1.f : sx < -16000 ? -1.f : 0.f; if (st != stick_last && st) move((int)st); stick_last = st;

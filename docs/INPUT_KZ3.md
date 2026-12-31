@@ -115,7 +115,7 @@ files share. kz3_input.cpp: play. kz3_cursor.cpp: the pointer in menus. kz3_prom
   - hints: the five that speak of turning the wireless controller are exchanged (port_text.cpp `hint_for_kz3`), in all 20 languages; {LS} is the left
     stick's picture ([ICON group=axisfunction id=MoveX]) because the rotating pictures (default 1, 2) are not on the sheet. `tests/text/run_kz3.sh`: 198 hint
     texts of the player's archive, 133 exchanges, 0 wrong (every language has all five, no Move hint is touched).
-  - **On the Steam Deck** its own controls get their own names: L1 R1 L2 R2 L3 R3, VIEW, MENU, grey A B X Y (`pad_deck_prompts()`: kind 3 of `xinput_kind()`, the pad with 28DE:1205); any other controller connected to the Deck gets what it gets on Windows. `KZ_PROMPTS=deck` for tests.
+  - **On the Steam Deck** its own controls get their own names: L1 R1 L2 R2 L3 R3, VIEW, MENU, grey A B X Y (`pad_deck_prompts()`: kind 5 of `xinput_kind()`, the pad with 28DE:1205); any other controller connected to the Deck gets what it gets on Windows. `KZ_PROMPTS=deck` for tests.
   - PS4/PS5 controllers keep the game's pictures and words. `KZ_PROMPTS=xbox|ps`, `KZ_HINT_LOG=1`, `KZ_HINT_TEST=..`, `KZ_PROMPT_LOG=1` (the sheet and its records),
     `KZ_ICONS_OUT=file` (the sheet with the Xbox buttons, 4096x2048 BGRA).
 - **Languages**: port_text.cpp has Killzone 3's 20 (added English UK, Latin American Spanish, Brazilian Portuguese, Turkish to every text). The language of

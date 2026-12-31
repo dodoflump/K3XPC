@@ -2,6 +2,8 @@
 #pragma once
 #include <cstdint>
 struct PadState;
-int xpad_kind(int i);        // 3 a Steam Deck's own controls or a Steam Controller of 2026, 2 any other
+int xpad_kind(int i);        // 3 Deck/Steam Controller, 4 Nintendo layout, 2 other
 bool steam_deck_pad();       // one of those is there as Steam passes it on: without motion sensors
 int xpad_count(); bool xpad_get(int i, PadState& s); void xpad_rumble(int i, uint8_t small, uint8_t large);
+
+bool xpad_has_motion(int i); // physical motion sensors

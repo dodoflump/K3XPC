@@ -4,4 +4,8 @@ LLVM 19.1.5 (clang-cl, lld-link and clang's headers), toolchain/llvm
   https://github.com/llvm/llvm-project/releases/tag/llvmorg-19.1.5
   Apache License 2.0 with LLVM Exceptions: toolchain/llvm/LICENSE.TXT
 
+SDL 3.5.2 preview (Windows x64 SDL3.dll)
+  https://github.com/libsdl-org/SDL/releases/tag/preview-3.5.2
+  zlib license: SDL3-LICENSE.txt
+
 K3XPC contains nothing of the game: no data, no code. You need your own copy.

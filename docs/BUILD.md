@@ -7,6 +7,32 @@ Needs Visual Studio 2022 Build Tools with the clang-cl (19.1.5), CMake and Windo
     bash tools/package/make_package.sh      # builds K3XPC.exe and lays out build/package/K3XPC
     python tools/package/make_zip.py        # the same as one zip
 
+### Bundled SDL3 gamepad support (Windows)
+
+The official SDL 3.5.2 preview x64 DLL and license are included in
+third_party/SDL3. CMake fetches and verifies the matching SDK archive once in
+the developer's build tree, for its headers only. For an offline build, set
+`-DFETCHCONTENT_SOURCE_DIR_KZ_SDL3=/path/to/extracted/SDL3-3.5.2` to the matching
+SDK directory containing include/SDL3/SDL.h. No SDK is required by players.
+The normal Windows release ZIP always includes SDL3.dll and its license next
+to K3XPC.exe. Extracting the ZIP or using CHECK FOR UPDATES installs both,
+even when the game module does not need rebuilding. There are no separate
+SDL downloads at installation or launch. The executable loads the local DLL.
+Replacing it with a compatible newer x64 SDL3 DLL does not require recompiling.
+If it cannot load, XInput and the existing PlayStation backend remain available.
+The Linux/Steam Deck build retains its own upstream SDL backend and dependencies.
+The loaded DLL supplies the gamepad list and type detection. Xbox/XInput and DS4/DS5
+retain their native paths; other mapped gamepads use SDL. Nintendo-layout controllers
+use positional input and Nintendo labels; SDL supplies real motion when both sensors
+are available and PC SETTINGS > CONTROLLER > GYRO is ON; otherwise use the stick.
+Gyro is for the game's motion-control puzzles only, not gyro aiming.
+PC SETTINGS > CONTROLLER > BUTTON ICONS defaults to AUTO; Xbox, PlayStation,
+and Nintendo can be selected manually without changing the actual input mapping.
+Keyboard and mouse prompts still appear when the keyboard or mouse is used.
+
+Controller-free mapping tests: build the `sdl_pad_tests` CMake target and run
+its executable. Hardware validation still requires real controllers.
+
 No game files are needed for this. The game's code is translated and built from your own copy when K3XPC.exe is started (LAUNCHER.md).
 
 ## K3XPC-x86_64.AppImage (Linux, Steam Deck)

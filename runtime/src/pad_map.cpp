@@ -12,7 +12,7 @@
 #include <mutex>
 #include <sstream>
 #include <vector>
-std::filesystem::path fs_user_root(); bool pad_xbox_prompts(), pad_deck_prompts(); // input.cpp: an Xbox controller was used last; a Steam Deck's own controls
+std::filesystem::path fs_user_root(); bool pad_xbox_prompts(), pad_deck_prompts(); int pad_prompt_mode(); // input.cpp: an Xbox controller was used last; a Steam Deck's own controls
 
 // ---- the engine's functions by the names it has for them itself; the file uses them
 static const char* const fn_id[PAD_FN] = {
@@ -108,8 +108,8 @@ const char* pad_row_label(int r) {
     return r < 0 || r > PR_COPY ? " " : r < PR_BINDS ? names[r] : r == PR_COPY ? "COPY THE GAME'S CONTROLS" : binds[r - PR_BINDS].label;
 }
 std::string pad_button_name(int b) {
-    if (b < 0 || b >= PB_COUNT) return "-"; const bool x = pad_xbox_prompts(); static const char* const xbox[12] = { "Y", "B", "A", "X", "LT", "RT", "LB", "RB", "MENU", "VIEW", "LS", "RS" }, * const deck[12] = { "Y", "B", "A", "X", "L2", "R2", "L1", "R1", "MENU", "VIEW", "L3", "R3" }, * const ps[12] = { "TRIANGLE", "CIRCLE", "CROSS", "SQUARE", "L2", "R2", "L1", "R1", "START", "SELECT", "L3", "R3" };
-    if (b >= PB_UP) return "D-PAD " + std::string(tr(b == PB_UP ? "UP" : b == PB_RIGHT ? "RIGHT" : b == PB_DOWN ? "DOWN" : "LEFT")); return x ? (pad_deck_prompts() ? deck : xbox)[b] : b < 4 ? tr(ps[b]) : ps[b];
+    if (b < 0 || b >= PB_COUNT) return "-"; const bool x = pad_xbox_prompts(); static const char* const xbox[12] = { "Y", "B", "A", "X", "LT", "RT", "LB", "RB", "MENU", "VIEW", "LS", "RS" }, * const nintendo[12] = { "X", "A", "B", "Y", "ZL", "ZR", "L", "R", "+", "-", "LS", "RS" }, * const deck[12] = { "Y", "B", "A", "X", "L2", "R2", "L1", "R1", "MENU", "VIEW", "L3", "R3" }, * const ps[12] = { "TRIANGLE", "CIRCLE", "CROSS", "SQUARE", "L2", "R2", "L1", "R1", "START", "SELECT", "L3", "R3" };
+    if (b >= PB_UP) return "D-PAD " + std::string(tr(b == PB_UP ? "UP" : b == PB_RIGHT ? "RIGHT" : b == PB_DOWN ? "DOWN" : "LEFT")); return x ? (pad_deck_prompts() ? deck : pad_prompt_mode() == 3 ? nintendo : xbox)[b] : b < 4 ? tr(ps[b]) : ps[b];
 }
 std::string pad_row_value(int r) {
     std::lock_guard g(lock); auto of = [&](int n) { return std::to_string(n) + "%"; }; if (r == PR_CUSTOM) return tr(on ? "ON" : "OFF"); if (r < 0 || r >= PR_COPY) return " "; if (!on) return r == PR_LOAD || r == PR_SAVE ? " " : "-";

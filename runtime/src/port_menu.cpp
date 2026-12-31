@@ -330,7 +330,7 @@ static bool k3_neterror(std::string& s) {
 // CONTROLLER: VIBRATION, the dead zones of the sticks, and below them CUSTOM CONTROLS (pad_map.h), row by row as pad_map.cpp has them. A value or a slider is a select of three values that all say the same, and going to the first or the last is a step; a row that is pressed
 // has one value, and accept is the press. The script speaks through "PORTw": L label, V value, S where a slider's bar stands, P press, + and - a step.
 static bool k3_pad(std::string& s) {
-    if (!k3_settings(s, -2, { GFX_VIBRATION, GFX_ZONE_LEFT, GFX_ZONE_RIGHT })) return false; std::string rows, show, labels, f; auto add = [&](std::string& to, const std::string& l) { to += l + nl; };
+    if (!k3_settings(s, -2, { GFX_VIBRATION, GFX_ZONE_LEFT, GFX_ZONE_RIGHT, GFX_GYRO, GFX_BUTTON_ICONS })) return false; std::string rows, show, labels, f; auto add = [&](std::string& to, const std::string& l) { to += l + nl; };
     const auto group = [&](std::string& to, auto is, std::initializer_list<const char*> body) { for (int r = 0; r < pad_rows(); r++) if (is(r)) { int e = r; while (e + 1 < pad_rows() && is(e + 1)) e++; add(to, "for r = " + std::to_string(r) + ", " + std::to_string(e) + " do"); for (const char* l : body) add(to, l); add(to, "end"); r = e; } };
     for (int r = 0; r < pad_rows(); r++) { const std::string R = std::to_string(r); const int kind = pad_row_kind(r);
         if (kind == PK_PRESS) { rows += "\t\t\t<select id=\"pad_" + R + "\" label=\"\" width=\"650\" optionwidth=\"250\" onaccept=\"script(portscript, PadPress)\"><selectitem id=\"padv_" + R + "\" value=\"" + R + "\">.</selectitem></select>" + nl; continue; }

@@ -9,6 +9,7 @@
 #include "port_menu.h"
 #include "port_settings.h"
 #include "port_text.h"
+#include "sdl_pad.h"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -112,6 +113,7 @@ int main(int argc, char** argv) {
 #endif
     if (argc >= 4 && !strcmp(argv[1], "--make-list")) { std::vector<std::filesystem::path> from(argv + 3, argv + argc); const int n = rsx::list_make(argv[2], from); printf("%d pipelines listed, by the hashes of their programs only\n", n); return n < 0; } // for the package
     cpu_count(); // sets the affinity asked for by tests, before there are threads
+    SdlPadSession sdl_pads; // SDL initialization and shutdown belong to the host main thread
     // Without arguments: the launcher (the player's copy, the first build, Play); with them: kz2 <EBOOT.elf> [user folder]
     std::string eboot_path, user_path; const bool direct = argc == 2 && !strcmp(argv[1], "--play"); // the launcher's DESKTOP SHORTCUT
     if (argc < 2 || direct) {
@@ -171,7 +173,19 @@ int main(int argc, char** argv) {
 #ifndef _WIN32
     deck_clock_start();
 #endif
+#ifdef KZ_SDL3_PADS
+    // SDL HIDAPI creates its Windows device-notification window on this thread.
+    // Keep dispatching device changes while the guest thread runs, without busy polling.
+    const HANDLE game_thread = t->handle;
+    while (MsgWaitForMultipleObjectsEx(1, &game_thread, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_OBJECT_0 + 1) {
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg); DispatchMessageW(&msg);
+        }
+    }
+#else
     WaitForSingleObject(t->handle, INFINITE);
+#endif
     kz_log("main thread returned");
     return 0;
 }
