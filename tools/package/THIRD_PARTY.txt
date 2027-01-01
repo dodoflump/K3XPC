@@ -4,4 +4,8 @@ LLVM 19.1.5 (clang-cl, lld-link and clang's headers), toolchain/llvm
   https://github.com/llvm/llvm-project/releases/tag/llvmorg-19.1.5
   Apache License 2.0 with LLVM Exceptions: toolchain/llvm/LICENSE.TXT
 
+Online play, inside K3XPC.exe, from K2XPC-MP by Palamartchuk
+  https://github.com/Palamartchuk/K2XPC-MP
+  MIT License: at the end of this file
+
 K3XPC contains nothing of the game: no data, no code. You need your own copy.

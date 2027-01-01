@@ -2,7 +2,7 @@
 
 What a player gets is a folder `K3XPC` without anything of the game: `K3XPC.exe` starts the launcher, finds the player's own copy, builds the game code from it and has the graphics driver compile every
 shader. It is K2XPC's launcher made over for Killzone 3 1.14: `runtime/src/launcher.cpp` (window), `launcher_data.inc` (finding the copy), `game_build.cpp` (building), `updater.cpp`, `iso.cpp`.
-Left out on purpose: the PS3 controller setup. The map packs are optional (see "Map packs" below).
+The ONLINE pages are `launcher_online.cpp` and `launcher_entry.cpp` (docs/ONLINE.md). Left out on purpose: the PS3 controller setup. The map packs are optional (see "Map packs" below).
 
 ## What it looks for
 Folders of any name in `UPDATE AND GAME DATA HERE` (or the one from CHOOSE FOLDER): the disc BCUS98234 (USA), BCES01007 (Europe) or BCAS25008 (Asia; all the same data; a folder with PS3_GAME, or a decrypted .iso), update 1.14 with a decrypted `USRDIR/EBOOT.elf` and both
@@ -83,7 +83,7 @@ HASH being that of its code and options; `make_package.sh` puts it into every ve
 
 **False virus alarms** (K2XPC 1.1.2 had one, `Wacatac.B!ml`, a guess of a learning model): what honest means can do is done. Every program of ours has version details and a manifest (never administrator rights), nothing is packed or hidden,
 and since 1.0.9 there is no script and no Python in it (`make_zip.py` refuses scripts): 1.0.7 was `Script/Sabsik.EN.A!ml` and `Script/Wacatac.H!ml` to a player's Defender (issue 2), and nine scripts beside an interpreter were the only thing of that kind there. **That they were the cause is not proven.**
-An update leaves old files where they are, so the launcher takes the nine scripts and the files of Python's package away by name (`old_scripts`, updater.cpp), before it looks whether the game has to be built. Defender finds nothing in the folder or the zip. Without a paid signature nobody can promise that a model never guesses wrong; such an alarm is reported at microsoft.com/wdsi/filesubmission.
+An update leaves old files where they are, so the launcher takes the nine scripts and the files of Python's package away by name (`old_scripts`, updater.cpp), before it looks whether the game has to be built. Defender finds nothing in the folder or the zip. Without a paid signature nobody can promise that a model never guesses wrong; such an alarm is reported at microsoft.com/wdsi/filesubmission. Measured on 30 December 2026 (`build/avzips.py`, `build/avnew.py`, the check browsers run): the first zip of 1.2.4 is blocked every time, the same files packed with nothing but other dates pass, so the verdict sits on one file and not on what is in it. Eight packages with a launcher no scanner had seen pass as well. Zips up to 27 MB get a check of 2 to 3 s, those from 40 MB on (ours is 64, the compiler alone 58) one of 1 s: what is left out there is not known. A player whose browser blocks a new zip can take an older one and press CHECK FOR UPDATES: the launcher never saves the zip.
 
 ## Tests
 `KZ_LAUNCHER_SHOTS=DIR` draws off-screen, a PNG every two seconds; `KZ_LAUNCHER_KEYS="5:enter,330:esc"` presses keys; `KZ_SDK_ROOT`, `KZ_NO_UPDATE=1`, `KZ_KEEP_BUILD=1`, `KZ_LAUNCHER_COST=1`; for the updater `KZ_UPDATE_LIST`, `KZ_UPDATE_AS`, `KZ_UPDATE_FAIL_AT`.

@@ -17,7 +17,7 @@
 bool rsx_capturing(); // rsx_main.cpp
 namespace rsx {
 static void settle(u32 ea, u32 size); static Image* texel_storage(Surface* s); static Image* texel_image(Surface* s, bool stencil = true, u32 channels = 15); static void from_texel(Surface* s);
-Ratio res_x, res_y; u32 post_scale = 1, shadow_scale = 0, ms_n = 2, ms_resolve = 0, surface_epoch = 1; u64 stat_flushes, stat_flush_bytes, stat_surface_loads;
+Ratio res_x, res_y; u32 post_scale = 1, shadow_scale = 0, ms_n = 2, ms_resolve = 0, surface_epoch = 1; bool sun_soft = false; u64 stat_flushes, stat_flush_bytes, stat_surface_loads;
 static std::vector<std::unique_ptr<Surface>> all;
 static VkSampler nearest() { static VkSampler s = [] { SamplerKey k; k.min = k.mag = 0; return sampler_get(k); }(); return s; }
 static u32 swap_of(const Surface& s) { return s.bpp == 8 ? 2 : s.bpp == 16 ? 4 : s.bpp == 1 ? 0 : s.bpp; }
@@ -237,7 +237,7 @@ static std::function<void()> flush_record(std::vector<Surface*> list) {
         for (Surface* s : list) { remember(s); /* protects the pages against writing, except those written all the time */ s->owned = false; s->pending = 0; if (!s->lost.empty()) { s->lost.clear(); s->valid = false; } }
         // The pages are open again. Where a surface that was not part of this shares one, it must stay closed: its newest texels are still on the GPU.
         for (auto& o : all) if (o->owned) for (Surface* s : list) if ((o->ea >> 12) <= (u32)(((u64)s->ea + s->size() - 1) >> 12) && (s->ea >> 12) <= (u32)(((u64)o->ea + o->size() - 1) >> 12)) { own_pages(*o); break; }
-        watch_wake(); rb->busy = false; surface_epoch++; timeline("copy done");
+        watch_wake(); rb->busy = false; surface_epoch++; copies_done++; timeline("copy done");
     };
 }
 extern bool trace;
@@ -250,7 +250,7 @@ static void grow_group(std::vector<Surface*>& l) {
 bool trace = [] { const char* e = getenv("KZ_GPU_TRACE"); return e && *e == '1'; }();
 void surfaces_flush(u32 ea, u32 size, const char* why) {
     settle(ea, size); std::vector<Surface*> l; for (auto& s : all) if (s->owned && s->overlaps(ea, size)) l.push_back(s.get());
-    if (l.empty()) return;
+    if (l.empty()) return; copies_done++;
     if (trace) for (Surface* s : l) kz_log("trace: flush %08X %ux%u x%u bpp %u because of %s at %08X+%X", s->ea, s->w, s->h, s->samples(), s->bpp, why, ea, size);
     grow_group(l); for (Surface* s : l) if (s->pending) { surfaces_flush(s->ea, s->size()); return surfaces_flush(ea, size); }
     auto done = flush_record(l); batch_wait(cur->id); done();

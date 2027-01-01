@@ -13,7 +13,7 @@ builds the game code from the player's own copy, once. Made on 30 December 2026 
 Everything K3XPC writes is in `~/K3XPC`: `game` (the built code), `userdata` (saves, settings, shader cache, `k3xpc.log`), `k3xpc.cfg`, `deck.cfg`. `--play` as launch option skips the setup screen when everything is ready. The setup screen, STEADY GRAPHICS
 CLOCK, ADD TO STEAM and updates work as in K2XPC; updates look for a file named exactly `K3XPC-x86_64.AppImage` in the newest release.
 
-The game names the Deck's own buttons (A B X Y, L1 R1 L2 R2 L3 R3, VIEW, MENU) when they are what is used, and those of any other controller as on Windows. There is no gyro aiming.
+The game names the Deck's own buttons (A B X Y, L1 R1 L2 R2 L3 R3, VIEW, MENU) when they are what is used, and those of any other controller as on Windows. Gyro aiming with the Deck itself: CONTROLLER page, OFF at first (INPUT_KZ3.md).
 
 Deck OLED (never tried, nobody here has one): its screen runs at 90 Hz and FRAME RATE follows the screen on a first start, but 90 fps are out of reach at 15 W. Set the frame limit in Steam's quick menu (the "..." button, Performance) to 60; Steam then runs the screen at a rate that fits.
 
@@ -42,11 +42,22 @@ arithmetic, effects at the console's 640x360). The 14 seconds contain the moment
 
 Below 60 for good: only the opening of Icy Incursion (the flight over the sea, 118 ms of processor time a frame: 8 threads at 3 GHz are full and the 15 W used up). Its time is spread thinly: the largest single program, skinning (wws55), is 11 % of it.
 
+## Online play
+
+ONLINE on the setup screen, once the game is ready, as on Windows ([ONLINE.md](ONLINE.md)). It is off until a server is chosen there. Everything goes with the Deck's buttons: right and left change between the buttons and a list, and names are typed on a keyboard drawn on the page, or on Steam's (STEAM + X, or STEAM'S KEYBOARD).
+An invitation is a copied link or a `.k2invite` file. CHOOSE FOLDER, REBUILD GAME CODE, REMOVE 3D FILMS, the graphics clock and CHECK FOR UPDATES are under TOOLS once the game is ready.
+
+- **A socket has a number that is never used again**, and closing it wakes whoever waits for it. On Linux itself that thread would wait for ever, or read what is for the next socket (`tests/online/test_sockets.cpp`, the same checks on both systems).
+- **The player's key** is sealed with a secret of this user, `~/.local/share/K2XPC/online-secret` (the account is the same one in K2XPC), as Linux has nothing like DPAPI that is there in Game Mode. Without that file `player.cfg` cannot be read; a saved account file can.
+- Tests: `online_tests` needs no game. `KZ_UI_SIZE=1280x800` sets the size of the page that `KZ_UI_OUT` writes, `KZ_LAUNCHER_CLIP=FILE` stands for the clipboard, `KZ_ONLINE_PUBLIC=FILE` for the list of public servers.
+- Not tried on a Deck yet, only on a Linux laptop.
+
 ## How it is made
 
 | Part | Where |
 |---|---|
 | The part of Win32 the runtime uses | `linux/include/winlite`, `linux/src/winlite.cpp` |
+| Online play: Winsock, and Windows' cryptography, certificates and TLS, for the shared sources | `linux/src/winsock.cpp`, `linux/src/wincrypt.cpp`; Mbed TLS, `linux/mbedtls` |
 | Window, controllers, text, films, Steam's library, setup screen | `linux/src` (as in K2XPC) |
 | The graphics clock (1000 MHz while playing) | `linux/src/deck_clock.cpp` |
 | Game code in large pages | `linux/src/huge_text.cpp` |
@@ -58,6 +69,8 @@ Below 60 for good: only the opening of Icy Incursion (the flight over the sea, 1
 
 Rule: neither `runtime/include/kz` nor the recompilers nor the Windows sdk change for Linux, or every Windows player has to build again. What Linux needs differently in the game code goes through `prefix.h` and flags (`linux/targets.py`
 for development, `game_build.cpp` for the player's Deck: keep the two alike).
+
+Once before the first build: `bash linux/sources.sh` fetches and checks Mbed TLS 4.1.2, for online play.
 
 Building, on Windows from `port/`: `. ./env.sh; . linux/tc.sh; python linux/ninja.py; ninja -f build/linux/build.ninja build/linux/K3XPC` (also `build/linux/k3xpc_game.so`, `ppurecomp`, `jobrun`, the test programs). With counts: `KZ_PGO_RT=use`.
 
@@ -85,7 +98,7 @@ the jump tables too, and that check caught it.
 
 At 60 fps on the usual way round the plaza, before and after these changes (two rounds each, by turns): 85 to 87 ms of processor time a frame before, 77 to 78 after; 1 % low 43.9 before, 48.6 to 51.1 after.
 
-**The light probes** (`linux/src/probe_search.cpp`, `linux/game/spu_after.h`). The job Gfx.LightProbes (wws15) looks for the four nearest probes of every object in a tree of up to 190 KB. Two things made that dear, most of all in Icy Incursion (22 ms
+**The light probes** (`runtime/src/probe_search.cpp`, `linux/game/spu_after.h`). The job Gfx.LightProbes (wws15) looks for the four nearest probes of every object in a tree of up to 190 KB. Two things made that dear, most of all in Icy Incursion (22 ms
 of processor time a frame in its first section):
 
 - Its float arithmetic always fell into the slow exact form (`ext_fma`): the fourth lane of its vectors is unused and holds a mark that is no number, and the test for the fast form looks at all four lanes. The search is written by hand now, with the same steps

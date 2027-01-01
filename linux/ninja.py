@@ -11,7 +11,7 @@ VERSION = re.search(r'"FileVersion",\s*"([0-9]+\.[0-9]+\.[0-9]+)', open('runtime
 CF = f'-isystem {VK}/Include {LX} -include linux/include/keywords.h -std=c++20 -O2 -g1 -fno-pie -march=x86-64-v3 -ffp-contract=off -fno-strict-aliasing -ffunction-sections -fdata-sections -pthread -Wall -fno-autolink -Wno-format -Wno-unused-variable -Wno-unused-function -Wno-misleading-indentation -Wno-parentheses -Wno-dangling-else -Wno-unknown-pragmas -Wno-ignored-pragmas -Wno-missing-braces -Wno-sign-compare -Wno-reorder-ctor -Wno-unused-but-set-variable -Wno-char-subscripts -Wno-logical-op-parentheses -Wno-unused-value -Wno-unused-result -Wno-unused-lambda-capture -Wno-unused-private-field -Wno-class-memaccess -Wno-duplicate-decl-specifier -Wno-unknown-warning-option -DKZ_RUNTIME -DK2XPC_LINUX -DKZ_GAME=3 -DKZ_GAME_MODULE_FILE=\\"k3xpc_game.so\\" -DK2XPC_VERSION=\\"{VERSION}\\" -Ilinux/include/winlite -Ilinux/include -Iruntime/include -Ibuild/linux/gpu -isystem {SR}/usr/include/freetype2'
 CF += {'gen': ' -fprofile-generate -fprofile-update=atomic -DKZ_PGO_RT_GEN', 'use': f' -flto=thin -fprofile-use={COUNTS} -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin'}.get(PGO, '')
 os.makedirs(OUT, exist_ok=True); o = open(OUT + '/build.ninja', 'w', newline='\n'); p = lambda *a: print(*a, file=o)
-p('ninja_required_version = 1.8'); p('cf =', CF)
+p('ninja_required_version = 1.8'); p('builddir =', OUT); p('cf =', CF)
 p('rule cc\n  command = clang++ $cf $x -MD -MF $out.d -c $in -o $out\n  depfile = $out.d\n  deps = gcc\n  description = $in')
 p('rule link\n  command = ld.lld.exe @$out.rsp -o $out\n  rspfile = $out.rsp\n  rspfile_content = $args\n  description = $out')
 p('rule glsl\n  command = cmake -DGLSLC=' + VK + '/Bin/glslc.exe -DSRC=runtime/src/gpu/glsl -DOUT=$out -P runtime/src/gpu/glsl/make.cmake\n  description = shaders')
@@ -21,8 +21,14 @@ def cc(src, x='', to=None):
     if x: p('  x =', x)
     return ob
 rt = [f for f in sorted(glob.glob('runtime/src/*.cpp') + glob.glob('runtime/src/gpu/*.cpp')) if f.replace('\\', '/')[len('runtime/src/'):-4] not in W]
-OB = {f.replace('\\', '/'): cc(f, '-Ibuild/linux/ffmpeg-src -Ilinux/ffmpeg' if 'h264' in f else '') for f in rt + [g for g in sorted(glob.glob('linux/src/*.cpp')) if not g.endswith(('steam_hid.cpp', 'tool_threads.cpp'))]}
+OB = {f.replace('\\', '/'): cc(f, '-Ibuild/linux/ffmpeg-src -Ilinux/ffmpeg' if 'h264' in f else '') for f in rt + [g for g in sorted(glob.glob('linux/src/*.cpp')) if not g.endswith(('tool_threads.cpp', 'wincrypt.cpp'))]}
 L = SR + '/usr/lib/x86_64-linux-gnu'
+# Mbed TLS (linux/mbedtls says which parts), for linux/src/wincrypt.cpp
+M = 'build/linux/mbedtls-src'; T = M + '/tf-psa-crypto'; MD = f'-Ilinux/mbedtls -DMBEDTLS_CONFIG_FILE=<k2tls_config.h> -DTF_PSA_CRYPTO_CONFIG_FILE=<k2tls_crypto.h> -isystem {M}/include -isystem {T}/include -isystem {T}/drivers/builtin/include'
+p('mf =', LX.replace('-nostdinc++ ', ''), '-std=c11 -O2 -g1 -fno-pie -march=x86-64-v3 -ffunction-sections -fdata-sections -pthread -w -D_GNU_SOURCE', MD, *(f'-I{d}' for d in [M + '/library'] + [f'{T}/{d}' for d in ('core', 'dispatch', 'platform', 'utilities', 'extras', 'drivers/builtin/src')]))
+p('rule mb\n  command = clang $mf -MD -MF $out.d -c $in -o $out\n  depfile = $out.d\n  deps = gcc\n  description = $in'); MB = []
+for f in sorted(g.replace('\\', '/') for d in (M + '/library', *(f'{T}/{d}' for d in ('core', 'platform', 'utilities', 'extras', 'drivers/builtin/src'))) for g in glob.glob(d + '/*.c')): MB.append(f'build/linux/obj/mbedtls/{os.path.basename(f)}.o'); p(f'build {MB[-1]}: mb {f}')
+OB['linux/src/wincrypt.cpp'] = cc('linux/src/wincrypt.cpp', MD); OB['mbedtls'] = ' '.join(MB)
 def link(out, objs, more='', deps=()):
     a = f'--no-dependent-libraries -dynamic-linker /lib64/ld-linux-x86-64.so.2 -no-pie --eh-frame-hdr --build-id=sha1 --gc-sections --icf=safe -O1 -z now -z relro -z noexecstack -z stack-size=16777216 --sysroot={SR} {L}/crt1.o {L}/crti.o {GL}/crtbegin.o {" ".join(objs)} {"build/linux/profrt/libclang_rt.profile.a -u __llvm_profile_runtime" if PGO == "gen" else "--lto-O2" if PGO == "use" else ""} {more} -L{GL} -L{L} -L{SR}/lib/x86_64-linux-gnu --start-group -lstdc++ -lgcc {SR}/lib/x86_64-linux-gnu/libgcc_s.so.1 --end-group -lm -lpthread -ldl -lrt -lc {GL}/crtend.o {L}/crtn.o'
     p(f'build {out}: link {" ".join(objs)} {" ".join(deps)}'); p('  args =', a)

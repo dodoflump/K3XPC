@@ -11,6 +11,7 @@
 //    What is played with either of them on is a campaign of its own: its saves go to <name>-CHEATS, which begins as a copy of the player's. When both are off again the player's own campaign is back exactly
 //    as it was; the other one is kept for the next time. Settings and what belongs to BOTZONE are not part of it: they stay as they are now.
 #include "cheats.h"
+#include "net.h"
 #include "port_settings.h"
 #include "runtime.h"
 #include "save_store.h"
@@ -32,6 +33,7 @@ static bool ok(u32 a) { return a >= 0x10000 && a < 0xE0000000 && !(a & 3); }
 static float ldf(u32 a) { return std::bit_cast<float>(ld32(P(a))); }
 static u32 profile() { const u32 p = ld32(P(G + 0x77C)); return ok(p) ? p : 0; }
 bool cheats_playing() { return ld32(P(GAME)) != 0; }
+static int play(int row) { const int v = gfx_get(row); return v && net_online() ? 0 : v; } // a cheat's switch, as it counts in what is played now: none does anything online, whatever is set. The settings stay, for the campaign, Co-op and BOTZONE
 static bool logs() { static const bool on = getenv("KZ_CHEAT_LOG") != nullptr; return on; } // tests
 static u32 ask(PPUContext& ctx, u8* base, u32 object, u32 slot) {      // a function of the object's table that takes nothing else
     if (!ok(object)) return 0; const u32 t = ld32(P(object)); if (!ok(t)) return 0; const u32 d = ld32(P(t + slot)); if (!ok(d)) return 0; const u32 f = ld32(P(d));
@@ -50,12 +52,12 @@ static bool mine(PPUContext& ctx, u8* base, u32 thing) {
 // ---- ammunition. An item: +F0 whose it is; a gun's two magazines +23C and +248, 8 bytes into them. A magazine: +10 resource {+10 {+C cannot be reloaded, +10 rounds}}, +24 {+C in reserve, +10 in the gun}
 static bool is_thrown(u32 item) { const u32 t = ld32(P(item)); return t == 0xF5C418 || t == 0xF5EDC8 || t == 0xF5BDA0 || t == 0xF5C9E0; } // InventoryThrowable, Grenade, Placeable, C4
 static bool endless(PPUContext& ctx, u8* base, u32 item) {
-    const int ammo = gfx_get(GFX_AMMO), thrown = gfx_get(GFX_GRENADES); if (!ammo && !thrown) return false;
+    const int ammo = play(GFX_AMMO), thrown = play(GFX_GRENADES); if (!ammo && !thrown) return false;
     return ok(item) && (is_thrown(item) ? thrown : ammo) && player_of(ctx, base, ld32(P(item + 0xF0)));
 }
 HOOK(006C0F98) { const u32 item = (u32)ctx.r[3]; orig_006C0F98(ctx, base); if (!(u32)ctx.r[3] && endless(ctx, base, item)) ctx.r[3] = 1; }
 HOOK(007434FC) { // a magazine is changed: (magazine, how many)
-    const u32 m = (u32)ctx.r[3], n = ld32(P(m + 0x24)), was = ok(n) ? ld32(P(n + 0xC)) : 0; const bool keep = ok(n) && !P(m + 0xA6)[0] && gfx_get(GFX_AMMO) && endless(ctx, base, ld32(P(m + 0x1C)));
+    const u32 m = (u32)ctx.r[3], n = ld32(P(m + 0x24)), was = ok(n) ? ld32(P(n + 0xC)) : 0; const bool keep = ok(n) && !P(m + 0xA6)[0] && play(GFX_AMMO) && endless(ctx, base, ld32(P(m + 0x1C)));
     orig_007434FC(ctx, base); if (keep) st32(P(n + 0xC), was);
 }
 static void fill(u32 m, bool all) { // m: 8 bytes into the magazine
@@ -66,7 +68,7 @@ static void fill(u32 m, bool all) { // m: 8 bytes into the magazine
 // ---- god mode. A hit: +8 flags {2 4 deadly in any case}, +C how much, +28 from whom. What can be hit: +104 {+24 health, +44 how many parts, +48 the parts, 70 bytes each with the health that is left first, +C0}
 static bool lost;                                                      // falling and falling: who has left the level has to die to get back to the checkpoint
 HOOK(00344EA8) {
-    const u32 who = (u32)ctx.r[3], hit = (u32)ctx.r[4]; const int god = gfx_get(GFX_GOD); const u32 flags = ld16(P(hit + 8)); const bool ours = (god || logs()) && mine(ctx, base, who);
+    const u32 who = (u32)ctx.r[3], hit = (u32)ctx.r[4]; const int god = play(GFX_GOD); const u32 flags = ld16(P(hit + 8)); const bool ours = (god || logs()) && mine(ctx, base, who);
     if (ours && logs()) { const u32 b = ld32(P(who + 0x104)); kz_log("cheats: %08X (table %08X) is hit, flags %X, %.1f, by %08X, health %.1f", who, ld32(P(who)), flags, ldf(hit + 0xC), ld32(P(hit + 0x28)), ok(b) ? ldf(b + 0x24) : -1.f); }
     if (!ours && logs()) { static u32 said[16]; static int k; bool old = false; for (u32 w : said) old |= w == who; if (!old) { said[k++ & 15] = who; std::string on; char w[24]; each_player([&](u32 p) { on += ":"; for (u32 v = ld32(P(p + 0x6C)), i = 0; ok(v) && i < 5; i++, v = ld32(P(v + 0xF0))) { snprintf(w, 24, " %08X(%X)", v, ld32(P(v))); on += w; } });
         kz_log("cheats: somebody else, %08X (table %08X), is hit, flags %X, %.1f; the player%s", who, ld32(P(who)), flags, ldf(hit + 0xC), on.c_str()); } }
@@ -80,15 +82,15 @@ HOOK(00344EA8) {
 }
 // NO HIT EFFECTS: an explosion close by does not shake the picture either. The engine keeps a list of shakes, each with a bit for every player it is for: (list, players, place, what). Those of effects (6B0EE4) are for nobody then;
 // the player's own weapon and the story's scenes put theirs in elsewhere, and they stay
-HOOK(000E298C) { const u32 from = (u32)ctx.lr; if ((from == 0x6B12F8 || from == 0x6B1310) && gfx_get(GFX_GOD) == 2) ctx.r[4] = 0; orig_000E298C(ctx, base); }
+HOOK(000E298C) { const u32 from = (u32)ctx.lr; if ((from == 0x6B12F8 || from == 0x6B1310) && play(GFX_GOD) == 2) ctx.r[4] = 0; orig_000E298C(ctx, base); }
 static void no_revive(u32 who);
 void cheats_soldier(PPUContext& ctx, u8* base, u32 who) {
     const u32 p = player_of(ctx, base, who); if (!p) return;
-    static u32 whose; static float z0, z; static u64 since; if (const int god = gfx_get(GFX_GOD); god) { const u64 t = GetTickCount64(); const float h = ldf(who + 0xD8); // the height, metres
+    static u32 whose; static float z0, z; static u64 since; if (const int god = play(GFX_GOD); god) { const u64 t = GetTickCount64(); const float h = ldf(who + 0xD8); // the height, metres
         if (who != whose || !(h < z)) { whose = who; z0 = h; since = t; if (lost) kz_log("cheats: no longer falling"); lost = false; } else if (!lost && t - since > 3000 && z0 - h > 40) { lost = true; kz_log("cheats: %.0f m down, god mode is off until the next life", z0 - h); } z = h; } else lost = false;
-    no_revive(who); if (!gfx_get(GFX_AMMO) && !logs()) return; PPUContext c = ctx; c.r[1] -= 0x200; c.r[3] = who; kz_func_table[(0x61F8F8 - kz_text_begin) / 4](c, base); const u32 item = (u32)c.r[3]; if (!ok(item)) return; // what is in the hands
+    no_revive(who); if (!play(GFX_AMMO) && !logs()) return; PPUContext c = ctx; c.r[1] -= 0x200; c.r[3] = who; kz_func_table[(0x61F8F8 - kz_text_begin) / 4](c, base); const u32 item = (u32)c.r[3]; if (!ok(item)) return; // what is in the hands
     const u32 table = ld32(P(item)); const bool gun = table == 0xF5B198 || table == 0xF5D5B0 || table == 0xF5E2D0 || table == 0xF5DB68; // InventoryWeapon, AmmoEjector, RocketLauncher, Jetpack
-    if (const int how = gfx_get(GFX_AMMO); gun && how) { fill(ld32(P(item + 0x23C)), how == 2); fill(ld32(P(item + 0x248)), how == 2); }
+    if (const int how = play(GFX_AMMO); gun && how) { fill(ld32(P(item + 0x23C)), how == 2); fill(ld32(P(item + 0x248)), how == 2); }
     if (logs()) { static u64 at_; if (const u64 t = GetTickCount64(); t - at_ > 500) { at_ = t; std::string s; char w[96]; const u32 b = ld32(P(who + 0x104)); snprintf(w, 96, "health %.1f, item %08X table %08X:", ok(b) ? ldf(b + 0x24) : -1.f, item, table); s = w;
         if (gun) for (u32 o : { 0x23Cu, 0x248u }) if (const u32 m = ld32(P(item + o)); ok(m)) if (const u32 k = ld32(P(m - 8 + 0x24)); ok(k)) { snprintf(w, 96, " %d/%d", (int)ld32(P(k + 0x10)), (int)ld32(P(k + 0xC))); s += w; }
         if (is_thrown(item)) { snprintf(w, 96, " %d", (int)ld32(P(item + 0x1C0))); s += w; } kz_log("cheats: %s", s.c_str()); } }
@@ -98,20 +100,20 @@ void cheats_soldier(PPUContext& ctx, u8* base, u32 who) {
 static bool in_campaign() { const u32 a = ld32(P(G + 0x778)); return ok(a) && !ld32(P(a + 0x104)); } // the kind of game, 0 the campaign, alone or with two
 static void no_revive(u32 who) { // once per tick for each player on foot. The data is the level's: what was changed is remembered, and put back when the switch goes off or the level is another kind of game
     static std::vector<u32> changed; const u32 data = ld32(P(who + 0xE4)); if (!ok(data)) return; u8& may = P(data + 0x3B0)[0]; const auto i = std::find(changed.begin(), changed.end(), data);
-    if (gfx_get(GFX_NO_REVIVE) && in_campaign()) { if (may == 1 && !ld32(P(who + 0x574))) { may = 0; if (i == changed.end()) changed.push_back(data); kz_log("cheats: nobody revives the player"); } } // +574: he lies wounded already
+    if (play(GFX_NO_REVIVE) && in_campaign()) { if (may == 1 && !ld32(P(who + 0x574))) { may = 0; if (i == changed.end()) changed.push_back(data); kz_log("cheats: nobody revives the player"); } } // +574: he lies wounded already
     else if (i != changed.end()) { if (!may) may = 1; changed.erase(i); kz_log("cheats: the player can be revived again"); }
 }
 
 static PPUFunc* may_use;                                               // 361A54, the +40 of a place where something can be used: (place, who, text) -> 0 yes; otherwise the text says why not, and without one there is nothing to see
 static void use_place(PPUContext& ctx, u8* base) { // a place's data +30 names what is done there; those of an ammo box, one for each side of it, all have the same name
-    if (gfx_get(GFX_NO_BOXES) && in_campaign()) { const u32 d = ld32(P((u32)ctx.r[3] + 0x18)), name = ok(d) ? ld32(P(d + 0x30)) : 0;
+    if (play(GFX_NO_BOXES) && in_campaign()) { const u32 d = ld32(P((u32)ctx.r[3] + 0x18)), name = ok(d) ? ld32(P(d + 0x30)) : 0;
         if (ok(name) && !memcmp(P(name + 16), "Action_ReplenishAmmo", 21) && player_of(ctx, base, (u32)ctx.r[4])) { if (static bool said; !said) { said = true; kz_log("cheats: an ammo box gives nothing"); } ctx.r[3] = 1; return; } }
     may_use(ctx, base);
 }
 void cheats_init() { PPUFunc*& f = kz_func_table[(0x361A54 - kz_text_begin) / 4]; may_use = f; f = use_place; } // only ever called through the object's table, so the game that players have built stays as it is
 
 // ---- crosshair and unlocks
-HOOK(007BDDF8) { const u32 from = (u32)ctx.lr; orig_007BDDF8(ctx, base); if ((from == 0x833A64 || from == 0x834380) && (s32)ctx.r[3] == 3 && gfx_get(GFX_CROSSHAIR)) ctx.r[3] = 2; } // the difficulty, 3 Elite
+HOOK(007BDDF8) { const u32 from = (u32)ctx.lr; orig_007BDDF8(ctx, base); if ((from == 0x833A64 || from == 0x834380) && (s32)ctx.r[3] == 3 && play(GFX_CROSSHAIR)) ctx.r[3] = 2; } // the difficulty, 3 Elite
 constexpr u32 OPEN = 0x11F18;                                          // of the profile: everything can be played. The game asks it, and never sets it
 struct Answer { u8* at; u8 was; Answer(int n) : at(profile() ? P(profile() + OPEN) : nullptr), was(at ? *at : 0) { if (at) *at = (u8)n; } ~Answer() { if (at) *at = was; } };
 HOOK(008C9180) { Answer a(gfx_get(GFX_ELITE) != 0); orig_008C9180(ctx, base); } // the list of difficulties

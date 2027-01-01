@@ -88,6 +88,14 @@ Found find_in(const fs::path& folder) {
     for (const fs::path& d : sc.discs) { Sfo s; if (!read_sfo(d / "PS3_GAME/PARAM.SFO", s)) continue; if (f.disc.empty() || (game_version(s.title_id) && !game_version(f.sfo.title_id))) { f.disc = d; f.sfo = s; } } // a disc K3XPC knows first
     return f;
 }
+// CHOOSE FOLDER: players also pick the game's own folder, or PS3_GAME, a USRDIR or the update's folder, where the one that holds them all is meant; what lies beside it was not found then (issue 61).
+// whole: the game's or the update's folder for one inside it. beside: where the rest may be, two folders deep, when the picked folder is the game or the update itself; else empty.
+fs::path whole(const fs::path& picked) { fs::path f = picked.lexically_normal(); if (!f.has_filename()) f = f.parent_path(); for (int i = 0; i < 2 && (f.filename() == "USRDIR" || f.filename() == "PS3_GAME"); i++) f = f.parent_path(); return f; }
+fs::path beside(const fs::path& f) { return (there(f / "PS3_GAME/USRDIR") || may_be_update(f)) && f.has_parent_path() && f.parent_path() != f ? f.parent_path() : fs::path(); }
+void find_beside(const fs::path& at, const fs::path& near_it, Found& f) { // what was found in the picked folder stays first; a game from beside it only when it has none
+    Scan sc; scan(near_it, 3, sc); for (const fs::path& u : sc.updates) if (u != at && std::find(f.updates.begin(), f.updates.end(), u) == f.updates.end()) f.updates.push_back(u); if (!f.disc.empty()) return;
+    for (const fs::path& d : sc.discs) { Sfo s; if (read_sfo(d / "PS3_GAME/PARAM.SFO", s) && game_version(s.title_id)) { f.disc = d; f.sfo = s; return; } } f.isos.insert(f.isos.end(), sc.isos.begin(), sc.isos.end());
+}
 // The disc as an .iso, for players who have it that way: looked for in the same places, and used when there is no game folder there. Decrypted ones only; about any other, `problem` says what is wrong.
 struct Iso { fs::path file; Sfo sfo; std::string problem; };
 Iso find_iso(const std::vector<fs::path>& isos) {
@@ -187,30 +195,32 @@ void ensure_data_folder() { if (data_folder == default_data_folder()) make_data_
 // Folders chosen with launchers before the data folder (k3xpc.cfg): used when the data folder holds no game, so that an existing install keeps working.
 fs::path chosen_game;   // game_folder
 bool look_up = true;    // update_check 0 in k3xpc.cfg: the launcher does not ask GitHub for a newer version
-fs::path load_folder() { std::ifstream f(config_file); std::string k, v; fs::path game; while (f >> k && std::getline(f >> std::ws, v)) { if (k == "game_folder") chosen_game = game = fs::u8path(v); else if (k == "update_folder") chosen_update = fs::u8path(v); else if (k == "data_folder") chosen_data = fs::u8path(v); else if (k == "scan_folder") chosen_scan = fs::u8path(v); else if (k == "update_check") look_up = v != "0"; else if (k == "build_threads") build_threads = std::min((unsigned)atoi(v.c_str()), game_build_threads()); } data_folder = chosen_scan.empty() ? default_data_folder() : chosen_scan; return game; }
+fs::path load_folder() { std::ifstream f(config_file); std::string k, v; fs::path game; while (f >> k && std::getline(f >> std::ws, v)) { if (k == "game_folder") chosen_game = game = fs::u8path(v); else if (k == "update_folder") chosen_update = fs::u8path(v); else if (k == "data_folder") chosen_data = fs::u8path(v); else if (k == "scan_folder") chosen_scan = fs::u8path(v); else if (online::key(k, v)) {} else if (k == "update_check") look_up = v != "0"; else if (k == "build_threads") build_threads = std::min((unsigned)atoi(v.c_str()), game_build_threads()); } data_folder = chosen_scan.empty() ? default_data_folder() : chosen_scan; return game; }
 void save_folder(const fs::path& p = chosen_game) {
     std::ofstream f(config_file, std::ios::trunc); auto put = [&](const char* k, const fs::path& v) { const auto u = v.u8string(); if (!u.empty()) f << k << " " << std::string(reinterpret_cast<const char*>(u.data()), u.size()) << "\n"; };
-    put("game_folder", p); put("update_folder", chosen_update); put("data_folder", chosen_data); put("scan_folder", chosen_scan); if (build_threads) f << "build_threads " << build_threads << "\n"; if (!look_up) f << "update_check 0\n";
+    put("game_folder", p); put("update_folder", chosen_update); put("data_folder", chosen_data); put("scan_folder", chosen_scan); if (build_threads) f << "build_threads " << build_threads << "\n"; if (!look_up) f << "update_check 0\n"; online::keys(f);
 }
 
 void check() {
     const int serial = ++check_serial; { std::lock_guard g(info_lock); info = {}; info.status = Status::checking; }
     std::thread([serial] { try {
-        Info r; ensure_data_folder(); const Found f = find_in(data_folder); std::vector<fs::path> folders;
+        Info r; ensure_data_folder(); const fs::path at = chosen_scan.empty() ? data_folder : whole(data_folder); Found f = find_in(at); std::vector<fs::path> folders;
+        fs::path near_it = chosen_scan.empty() ? fs::path() : beside(at); if (!near_it.empty() && !f.disc.empty() && std::any_of(f.updates.begin(), f.updates.end(), [&](const fs::path& x) { return look_at(x, f.sfo.title_id).eboot == EbootState::ok; })) near_it.clear(); // all there: as before
+        if (!near_it.empty()) { find_beside(at, near_it, f); kz_log("launcher: the chosen folder is the game's or the update's own, so its neighbours count too: %s", utf8(near_it).c_str()); }
         if (!f.disc.empty()) { r.folder = f.disc; r.ps3_game = f.disc / "PS3_GAME"; r.sfo = f.sfo; folders = f.updates; r.from_data_folder = true; }
         else if (!chosen_game.empty() && !find_ps3_game(chosen_game).empty()) { r.ps3_game = find_ps3_game(chosen_game); r.folder = r.ps3_game.parent_path(); read_sfo(r.ps3_game / "PARAM.SFO", r.sfo); folders = updates_near(r.folder); }
         if (r.ps3_game.empty() || (r.from_data_folder && !game_version(r.sfo.title_id))) if (const Iso i = find_iso(f.isos); !i.file.empty() && (r.ps3_game.empty() || (i.problem.empty() && game_version(i.sfo.title_id)))) {
-            std::string why = i.problem; fs::path at; if (why.empty()) if (at = iso_open(i.file, why); at.empty()) why = SYSTEM + std::string(" could not open \"") + utf8(i.file.filename()) + "\" (" + why + "). Unpack it into a folder in the DATA FOLDER, then SCAN AGAIN.";
-            r.iso = i.file; folders = f.updates; if (at.empty()) { r.status = Status::iso_problem; r.detail = why; kz_log("launcher: %s", why.c_str()); if (game_version(i.sfo.title_id)) r.sfo = i.sfo; } else { r.folder = at; r.ps3_game = at / "PS3_GAME"; r.sfo = i.sfo; r.from_data_folder = true; } }
+            std::string why = i.problem; fs::path open; if (why.empty()) if (open = iso_open(i.file, why); open.empty()) why = SYSTEM + std::string(" could not open \"") + utf8(i.file.filename()) + "\" (" + why + "). Unpack it into a folder in the DATA FOLDER, then SCAN AGAIN.";
+            r.iso = i.file; folders = f.updates; if (open.empty()) { r.status = Status::iso_problem; r.detail = why; kz_log("launcher: %s", why.c_str()); if (game_version(i.sfo.title_id)) r.sfo = i.sfo; } else { r.folder = open; r.ps3_game = open / "PS3_GAME"; r.sfo = i.sfo; r.from_data_folder = true; } }
         if (r.iso.empty() || r.ps3_game.empty()) iso_close(); // not needed, or not any more
         const GameVersion* gv = game_version(r.sfo.title_id); std::vector<fs::path> fit = folders; // a disc K3XPC does not know: only updates of its own, or without papers
         if (!gv || !gv->alike) std::erase_if(fit, [&](const fs::path& x) { Sfo s; read_sfo(x / "PARAM.SFO", s); return !s.title_id.empty() && s.title_id != r.sfo.title_id; });
         const Picked p = pick(fit, r.sfo.title_id); const Update& u = p.update;
         r.update = u.folder; r.update_sfo = u.sfo; r.have_update = p.found && (u.eboot == EbootState::ok || u.sfo.app_ver == kGameRequired.app_ver); if (p.found && p.data.folder != u.folder) r.data = p.data.folder;
         for (const fs::path& x : folders) { Sfo s; read_sfo(x / "PARAM.SFO", s); kz_log("launcher: update folder %s: %s %s%s", utf8(x).c_str(), s.title_id.empty() ? "no PARAM.SFO" : s.title_id.c_str(), s.app_ver.c_str(), x == u.folder ? u.eboot == EbootState::ok ? ", its EBOOT is 1.14's" : u.eboot == EbootState::encrypted ? ", its EBOOT is encrypted" : u.eboot == EbootState::missing ? ", no EBOOT" : ", its EBOOT is another one" : ""); }
-        if (p.found) look_added(u.folder / "USRDIR", r.added); if (r.added.file.empty()) find_added(data_folder, 4, r.added); // the update's own first
+        if (p.found) look_added(u.folder / "USRDIR", r.added); if (r.added.file.empty()) find_added(at, 4, r.added); if (r.added.file.empty() && !near_it.empty()) find_added(near_it, 1, r.added); // the update's own first
         kz_log("launcher: the update's added data: %s", !r.added.file.empty() ? utf8(r.added.file).c_str() : r.added.odd ? "damaged or something else" : r.added.locked ? "still encrypted" : "not there");
-        find_dlc(data_folder, 4, r.dlc); if (!r.from_data_folder && !r.folder.empty()) find_dlc(r.folder.parent_path(), 2, r.dlc); // beside a game chosen with an earlier launcher too, as with its updates
+        find_dlc(at, 4, r.dlc); if (!near_it.empty()) find_dlc(near_it, 1, r.dlc); if (!r.from_data_folder && !r.folder.empty()) find_dlc(r.folder.parent_path(), 2, r.dlc); // beside a game chosen with an earlier launcher too, as with its updates
         for (int n = 1; n <= 9; n++) if (!r.dlc.file[n].empty() || r.dlc.locked[n] || r.dlc.odd[n]) kz_log("launcher: map pack %d: %s", n, !r.dlc.file[n].empty() ? utf8(r.dlc.file[n]).c_str() : r.dlc.locked[n] ? "still encrypted, not used" : "damaged or not Killzone 3's, not used");
         const bool papers = u.sfo.title_id == r.sfo.title_id && u.sfo.app_ver == kGameRequired.app_ver; const std::string called = u.sfo.title_id.empty() ? "has no PARAM.SFO" : "says it is version " + (u.sfo.app_ver.empty() ? std::string("?") : u.sfo.app_ver) + (u.sfo.title_id != r.sfo.title_id ? " of " + u.sfo.title_id : ""), name = "\"" + utf8(u.folder.filename()) + "\"";
         if (r.status == Status::iso_problem) {} // said already

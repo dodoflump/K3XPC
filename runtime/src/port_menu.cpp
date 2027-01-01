@@ -19,6 +19,7 @@
 #include "port_text.h"
 #include "services.h"
 #if KZ_GAME == 3 && defined(_WIN32)
+#include "net.h"
 #include "dialogs.h"
 #include "game_build.h"
 #endif
@@ -264,9 +265,9 @@ static bool k3_settings(std::string& s, int title, const std::vector<int>& which
             rows += "\t\t\t<select id=\"row_" + R + "\" label=\"\" width=\"650\" optionwidth=\"250\" onchange=\"script(portscript, Move" + R + ")\"><selectitem id=\"sa_" + R + "\" value=\"0\">.</selectitem><selectitem id=\"sb_" + R + "\" value=\"1\" selected=\"true\">.</selectitem><selectitem id=\"sc_" + R + "\" value=\"2\">.</selectitem></select>" + nl;
             add(show, "v = ceTrace(\"PORTT" + R + "\")"); for (const char* c : { "sa_", "sb_", "sc_" }) add(show, std::string("gRoot:GetTag(\"") + c + R + "\"):SetAttribute(\"text\", v)"); add(show, "gRoot:GetTag(\"row_" + R + "\"):SetValue(\"1\")");
         } else if (const int bar = gfx_bar(r); bar >= 0) { angles = true;
-            rows += "\t\t\t<select id=\"row_" + R + "\" label=\"\" width=\"650\" optionwidth=\"" + (gfx_bar_list(r) ? "250" : "170") + "\" onchange=\"script(portscript, Move" + R + ")\"><selectitem id=\"sa_" + R + "\" value=\"0\">.</selectitem><selectitem id=\"sb_" + R + "\" value=\"1\" selected=\"true\">.</selectitem><selectitem id=\"sc_" + R + "\" value=\"2\">.</selectitem></select>" + nl
+            rows += "\t\t\t<select id=\"row_" + R + "\" label=\"\" width=\"650\" optionwidth=\"" + ((gfx_bar_list(r) || r == GFX_TRIGGER_THRESHOLD) ? "250" : "170") + "\" onchange=\"script(portscript, Move" + R + ")\"><selectitem id=\"sa_" + R + "\" value=\"0\">.</selectitem><selectitem id=\"sb_" + R + "\" value=\"1\" selected=\"true\">.</selectitem><selectitem id=\"sc_" + R + "\" value=\"2\">.</selectitem></select>" + nl
                 + "\t\t\t<progressbar id=\"bar_" + R + "\" currentvalue=\"0\" minvalue=\"0\" maxvalue=\"100\" step=\"0\" width=\"" + std::to_string(KZ3_BAR + SLIDE_COUNT + bar) + "\" showvalue=\"false\"/>" + nl;
-            add(show, "v = ceTrace(\"PORT" + std::string(gfx_bar_list(r) ? "T" : "Y") + R + "\")"); for (const char* c : { "sa_", "sb_", "sc_" }) add(show, std::string("gRoot:GetTag(\"") + c + R + "\"):SetAttribute(\"text\", v)");
+            add(show, "v = ceTrace(\"PORT" + std::string((gfx_bar_list(r) || r == GFX_TRIGGER_THRESHOLD) ? "T" : "Y") + R + "\")"); for (const char* c : { "sa_", "sb_", "sc_" }) add(show, std::string("gRoot:GetTag(\"") + c + R + "\"):SetAttribute(\"text\", v)");
             add(show, "gRoot:GetTag(\"row_" + R + "\"):SetValue(\"1\")"); add(show, "gRoot:GetTag(\"bar_" + R + "\"):SetValue(\"\" .. (100 * ceTrace(\"PORTb" + R + "\")))");
             if (r == GFX_AIM_FOV) { rows += std::string("\t\t\t<listitem id=\"row_reset\" label=\"\" width=\"650\" onaccept=\"script(portscript, Reset)\"/>") + nl; add(labels, "gRoot:GetTag(\"row_reset\"):SetAttribute(\"label\", ceTrace(\"PORTA-3\"))"); }
         } else {
@@ -332,12 +333,13 @@ static bool k3_trophy_list(std::string& s) {
 // player to look at their connection, or say that they cancelled the login. What is really the case: the servers are gone. No error code, it says nothing.
 static const char* const k3_servers = "Killzone 3's online servers have been shut down. Multiplayer and downloadable content are no longer available.";
 static bool k3_neterror(std::string& s) {
+    if (getenv("KZ_NET")) return true; // online play is on: the game's own words
     return replace_once(s, "function OnPageOn()" + nl, k3_lang_function() + "function OnPageOn()" + nl + "PortGamePageOn()" + nl + "PortLang()" + nl + "gRoot:GetTag(\"txt_errormsg\"):SetValue(ceTrace(\"PORTA-4\"))" + nl + "gRoot:GetTag(\"txt_errorcode\"):SetValue(\" \")" + nl + "end" + nl + "function PortGamePageOn()" + nl);
 }
 // CONTROLLER: VIBRATION, the dead zones of the sticks, and below them CUSTOM CONTROLS (pad_map.h), row by row as pad_map.cpp has them. A value or a slider is a select of three values that all say the same, and going to the first or the last is a step; a row that is pressed
 // has one value, and accept is the press. The script speaks through "PORTw": L label, V value, S where a slider's bar stands, P press, + and - a step.
 static bool k3_pad(std::string& s) {
-    if (!k3_settings(s, -2, { GFX_VIBRATION, GFX_ZONE_LEFT, GFX_ZONE_RIGHT })) return false; std::string rows, show, labels, f; auto add = [&](std::string& to, const std::string& l) { to += l + nl; };
+    if (!k3_settings(s, -2, { GFX_VIBRATION, GFX_GYRO, GFX_GYRO_TYPE, GFX_GYRO_SENS, GFX_ZONE_LEFT, GFX_ZONE_RIGHT, GFX_TRIGGER_THRESHOLD })) return false; std::string rows, show, labels, f; auto add = [&](std::string& to, const std::string& l) { to += l + nl; };
     const auto group = [&](std::string& to, auto is, std::initializer_list<const char*> body) { for (int r = 0; r < pad_rows(); r++) if (is(r)) { int e = r; while (e + 1 < pad_rows() && is(e + 1)) e++; add(to, "for r = " + std::to_string(r) + ", " + std::to_string(e) + " do"); for (const char* l : body) add(to, l); add(to, "end"); r = e; } };
     for (int r = 0; r < pad_rows(); r++) { const std::string R = std::to_string(r); const int kind = pad_row_kind(r);
         if (kind == PK_PRESS) { rows += "\t\t\t<select id=\"pad_" + R + "\" label=\"\" width=\"650\" optionwidth=\"250\" onaccept=\"script(portscript, PadPress)\"><selectitem id=\"padv_" + R + "\" value=\"" + R + "\">.</selectitem></select>" + nl; continue; }
@@ -348,29 +350,32 @@ static bool k3_pad(std::string& s) {
     group(show, [](int r) { return pad_row_kind(r) == PK_SLIDER; }, { "gRoot:GetTag(\"padbar_\" .. r):SetValue(\"\" .. (100 * ceTrace(\"PORTwS\" .. r)))" });
     group(show, [](int r) { return pad_row_kind(r) == PK_PRESS; }, { "gRoot:GetTag(\"padv_\" .. r):SetAttribute(\"text\", ceTrace(\"PORTwV\" .. r))" });
     group(labels, [](int) { return true; }, { "gRoot:GetTag(\"pad_\" .. r):SetAttribute(\"label\", ceTrace(\"PORTwL\" .. r))" });
-    add(f, "function PadShow()"); add(f, "local v"); f += show; add(f, "end"); for (const char* l : { "function PadPress(e)", "ceTrace(\"PORTwP\" .. e:GetSender():GetValue())", "PadShow()", "end", "function OnTimer()", "if ceTrace(\"PORTC\") then", "PadShow()", "end", "gRoot:GetTag(\"timer\"):Reset()", "end" }) add(f, l);
+    add(f, "function PadShow()"); add(f, "local v"); f += show; add(f, "end"); for (const char* l : { "function PadPress(e)", "ceTrace(\"PORTwP\" .. e:GetSender():GetValue())", "PadShow()", "end" }) add(f, l);
     return replace_once(s, "\t\t</list>" + nl, rows + "\t\t</list>" + nl) && replace_once(s, "PortLang()" + nl + "gRoot", "PortLang()" + nl + labels + "PadShow()" + nl + "gRoot") && replace_once(s, "]]>", f + "]]>")
-        && replace_once(s, "\t<script id=\"portscript\">", "\t<timer id=\"timer\" reset-on-input=\"false\" countdown=\"100\" on-timer-end=\"script(portscript, OnTimer)\"/>" + nl + "\t<script id=\"portscript\">");
+        && replace_once(s, "if ceTrace(\"PORTC\") then" + nl + "Show()" + nl, "if ceTrace(\"PORTC\") then" + nl + "Show()" + nl + "PadShow()" + nl);
 }
 // MOUSE AND KEYBOARD: one set of rows, whose words the script asks for in the player's language ("PORTM" and "PORTN"). A sensitivity is a select of three values that all say the number: going to the first
 // or the last is a step down or up (PORTH), after which it stands in the middle again. Under it a bar shows where the number is; the pointer drags it, known by its width (kz3_cursor.cpp). A key's row
 // has one value, the key; accept waits for a new one. The timer looks for changes ten times a second.
 static bool k3_keys(std::string& s) {
     if (const char* e = getenv("KZ_GUM_TEST")) { std::ifstream f(e, std::ios::binary); std::string t((std::istreambuf_iterator<char>(f)), {}); if (!t.empty()) { s = t; return true; } } // tests: the page from a file
-    int end_actions = ROW_RESET;
-#if KZ_GAME == 3 && defined(_WIN32)
-    if (!manual_probe_installed) end_actions = ROW_ACTIONS + A_QUICK_SAVE;
-#endif
-    std::string rows, f; const std::string last = std::to_string(end_actions - 1), sliders = std::to_string(SLIDE_COUNT - 1); auto line = [&](const std::string& l) { f += l + nl; };
+    std::string rows, f; const std::string last = std::to_string(ROW_RESET - 1), sliders = std::to_string(SLIDE_COUNT - 1); auto line = [&](const std::string& l) { f += l + nl; };
     for (int i = 0; i < SLIDE_COUNT; i++) { const std::string I = std::to_string(i); rows += "\t\t\t<select id=\"sens_" + I + "\" label=\"\" width=\"650\" optionwidth=\"170\" onchange=\"script(portscript, Move" + I + ")\"><selectitem id=\"sa_" + I + "\" value=\"0\">.</selectitem><selectitem id=\"sb_" + I + "\" value=\"1\" selected=\"true\">.</selectitem><selectitem id=\"sc_" + I + "\" value=\"2\">.</selectitem></select>" + nl
         + "\t\t\t<progressbar id=\"bar_" + I + "\" currentvalue=\"0\" minvalue=\"0\" maxvalue=\"100\" step=\"0\" width=\"" + std::to_string(KZ3_BAR + i) + "\" showvalue=\"false\"/>" + nl; }
-    for (int r = 0; r < ROW_ACTIONS; r++) { const std::string R = std::to_string(r); const bool on = r == ROW_INVERT || r == ROW_ASSIST; rows += "\t\t\t<select id=\"row_" + R + "\" label=\"\" width=\"650\" optionwidth=\"250\" onchange=\"script(portscript, Set" + R + ")\"><selectitem value=\"0\">@key{" + (on ? "menu_value_off" : "menu_setting_controller_hold") + "}</selectitem><selectitem value=\"1\">@key{" + (on ? "menu_value_on" : "menu_setting_controller_toggle") + "}</selectitem></select>" + nl; }
-    for (int r = ROW_ACTIONS; r < end_actions; r++) { const std::string R = std::to_string(r); rows += "\t\t\t<select id=\"row_" + R + "\" label=\"\" width=\"650\" optionwidth=\"250\" onaccept=\"script(portscript, Press)\"><selectitem id=\"key_" + R + "\" value=\"" + R + "\">.</selectitem></select>" + nl; }
+    for (int r = 0; r < ROW_ACTIONS; r++) { const std::string R = std::to_string(r); const bool on = r == ROW_INVERT_X || r == ROW_INVERT || r == ROW_ASSIST; rows += "\t\t\t<select id=\"row_" + R + "\" label=\"\" width=\"650\" optionwidth=\"250\" onchange=\"script(portscript, Set" + R + ")\"><selectitem value=\"0\">@key{" + (on ? "menu_value_off" : "menu_setting_controller_hold") + "}</selectitem><selectitem value=\"1\">@key{" + (on ? "menu_value_on" : "menu_setting_controller_toggle") + "}</selectitem></select>" + nl; }
+    for (int r = ROW_ACTIONS; r < ROW_RESET; r++) { const std::string R = std::to_string(r); rows += "\t\t\t<select id=\"row_" + R + "\" label=\"\" width=\"650\" optionwidth=\"250\" onaccept=\"script(portscript, Press)\"><selectitem id=\"key_" + R + "\" value=\"" + R + "\">.</selectitem></select>" + nl; }
     rows += std::string("\t\t\t<listitem id=\"row_reset\" label=\"\" width=\"650\" onaccept=\"script(portscript, Reset)\"/>") + nl;
     line("function Show()"); line("for i = 0, " + sliders + " do"); line("local v = ceTrace(\"PORTv\" .. i)"); for (const char* c : { "sa_", "sb_", "sc_" }) line(std::string("gRoot:GetTag(\"") + c + "\" .. i):SetAttribute(\"text\", v)");
     line("gRoot:GetTag(\"sens_\" .. i):SetValue(\"1\")"); line("gRoot:GetTag(\"bar_\" .. i):SetValue(\"\" .. (100 * ceTrace(\"PORTs\" .. i)))"); line("end");
     line("for r = 0, " + std::to_string(ROW_ACTIONS - 1) + " do"); line("gRoot:GetTag(\"row_\" .. r):SetValue(ceTrace(\"PORTJ\" .. r))"); line("end"); line("for r = " + std::to_string(ROW_ACTIONS) + ", " + last + " do"); line("gRoot:GetTag(\"key_\" .. r):SetAttribute(\"text\", ceTrace(\"PORTV\" .. r))"); line("end"); line("end");
     line("function OnPageOn()"); line("PortLang()"); line("gRoot:GetTag(\"txt_title\"):SetValue(ceTrace(\"PORTM-1\"))"); line("for i = 0, " + sliders + " do"); line("gRoot:GetTag(\"sens_\" .. i):SetAttribute(\"label\", ceTrace(\"PORTN\" .. i))"); line("end");
+#if KZ_GAME == 3 && defined(_WIN32)
+    // The settings page is shared. Check the current mode each time it opens.
+    line("local solo = ceTrace(\"PORTjkeys\") == \"1\"");
+    line("for i = " + std::to_string(ROW_ACTIONS + int(A_QUICK_SAVE)) + ", " + last + " do");
+    line("local row = gRoot:GetTag(\"row_\" .. i)");
+    line("row:SetVisible(solo)"); line("row:SetEnabled(solo)"); line("end");
+#endif
     line("for r = 0, " + last + " do"); line("gRoot:GetTag(\"row_\" .. r):SetAttribute(\"label\", ceTrace(\"PORTM\" .. r))"); line("end"); line("gRoot:GetTag(\"row_reset\"):SetAttribute(\"label\", ceTrace(\"PORTM" + std::to_string(ROW_RESET) + "\"))"); line("Show()"); line("end");
     line("function Press(e)"); line("ceTrace(\"PORTK\" .. e:GetSender():GetValue())"); line("Show()"); line("end"); line("function Reset()"); line("ceTrace(\"PORTK" + std::to_string(ROW_RESET) + "\")"); line("Show()"); line("end");
     line("function OnTimer()"); line("if ceTrace(\"PORTC\") then"); line("Show()"); line("end"); line("gRoot:GetTag(\"timer\"):Reset()"); line("end");
@@ -393,12 +398,12 @@ static bool k3_film(std::string& s, const char* data, const char* skip) {
 static std::atomic<u64> manual_cover_until{0};
 bool manual_restore_cover() {
     const auto until=manual_cover_until.load();
-    return until && GetTickCount64()<until;
+    return until && !in_match.load() && GetTickCount64()<until;
 }
 #endif
 static bool k3_film_loading(std::string& s) {
-    if (!k3_film(s, "\t\t\tgMoviePaused   = (\"true\" == gRoot:GetTag(\"moviedata\"):GetData(\"moviepaused/text()\"))\r\n", "gLoadingDone")) return false;
 #if KZ_GAME == 3 && defined(_WIN32)
+    if (!k3_film(s, "\t\t\tgMoviePaused   = (\"true\" == gRoot:GetTag(\"moviedata\"):GetData(\"moviepaused/text()\"))\r\n", "gLoadingDone")) return false;
     if (!manual_probe_installed) return true;
     const std::string start="\t\t\tgMenu:FadeUp(0.0)"+nl;
     const std::string changed="\t\t\tMovieDataChanged()"+nl;
@@ -416,7 +421,7 @@ static bool k3_film_loading(std::string& s) {
     return replace_once(s,ended,guard) && replace_once(s,start,start+early+skip) &&
         replace_once(s,changed,changed+"if gLoadingDone then gPortLeavingMovie = false end"+nl+skip);
 #else
-    return true;
+    return k3_film(s, "\t\t\tgMoviePaused   = (\"true\" == gRoot:GetTag(\"moviedata\"):GetData(\"moviepaused/text()\"))\r\n", "gLoadingDone");
 #endif
 }
 static bool k3_film_scene(std::string& s) { return k3_film(s, "\t\t\t-- check for the movie being able to be skipped\r\n\t\t\tCheckForSkipability()\r\n", "gMovieCanBeSkipped"); }
@@ -479,52 +484,40 @@ static bool manual_player_ready() {
     const u32 world = manual_probe_game();
     return world && manual_soldier_world.load() == world && kz3_player() && kz3_soldier();
 }
-static bool manual_probe_solo(PPUContext&, bool gameplay = true, bool report = false) {
-    auto deny = [&](const char* reason) {
-        if (report) kz_log("manual saves: unavailable (%s)", reason);
-        return false;
-    };
-    if (!manual_probe_installed) return deny("hook unavailable");
-    if (in_match) return deny("multiplayer");
-    // The pause menu need not be in a live gameplay state, but dispatch must be.
-    if (gameplay && (film_state != FILM_NONE || kz3_film_on() || kz3_cut_scene() || kz3_death_camera()))
-        return deny("film, cutscene or death camera");
-    const u32 world = manual_probe_game(), profile = ld32(P(0x15FCF80 + 0x778));
-    if (!world || !profile || !guest_mapped(profile) || !guest_mapped(profile + 0x108) ||
-        !guest_mapped(world) || !guest_mapped(world + 0x124)) return deny("game or profile not ready");
-    // The local campaign has EGameMode Campaign=0, confirmed in a live solo pause.
-    // The script IsCampaign binding checks 1 instead; it is not a suitable gate.
-    // Mode 0 alone is insufficient: require the observed world and game-mode
-    // types, as well as the offline, noncompetitive and nonsplit state.
-    const u32 campaign = ld32(P(profile + 0x104));
-    if (campaign != 0) {
-        if (report) kz_log("manual saves: campaign mode = %u (expected 0)", campaign);
-        return false;
-    }
-    if (kz3_split()) return deny("split-screen");
-    if (P(profile + 0x108)[0]) return deny("competitive game");
-    if (ld32(P(world)) != 0x00F78B40) return deny("unverified world type");
-    // The native session predicate at 0x4D5B14 identifies types 1..3 as active.
+// No slot I/O in an unknown world. The offline Campaign page and a routed
+// campaign load can exist before the game creates a world or a mode object.
+enum class ManualMode { Blocked, Transition, Solo };
+static ManualMode manual_mode() {
+    if (!manual_probe_installed || in_match || net_online()) return ManualMode::Blocked;
     const u32 session = ld32(P(0x15FCF80 + 0x78C));
-    if (session) {
-        if (!guest_mapped(session + 0x14)) return deny("session not ready");
-        const u32 type = ld32(P(session + 0x14));
-        if (type != 0) return deny("active or unverified session type");
-        if (report) kz_log("manual saves: inactive session type %u", type);
-    }
+    if (session && (!guest_mapped(session + 0x14) || ld32(P(session + 0x14))))
+        return ManualMode::Blocked;
+    const u32 profile = ld32(P(0x15FCF80 + 0x778));
+    if (profile && (!guest_mapped(profile) || !guest_mapped(profile + 0x108) ||
+        ld32(P(profile + 0x104)) != 0 || P(profile + 0x108)[0] || kz3_split()))
+        return ManualMode::Blocked; // mode 0 alone also includes split-screen
+    const u32 world = manual_probe_game();
+    if (!world) return ManualMode::Transition;
+    if (!guest_mapped(world) || !guest_mapped(world + 0x124) || ld32(P(world)) != 0x00F78B40)
+        return ManualMode::Blocked;
     const u32 mode = ld32(P(world + 0x124));
-    if (!mode || !guest_mapped(mode)) return deny("game mode not ready");
+    if (!mode) return ManualMode::Transition;
+    if (!guest_mapped(mode)) return ManualMode::Blocked;
     const u32 table = ld32(P(mode));
-    if (table != 0x00F7DFB0 || !guest_mapped(table + 0x14)) return deny("unverified game mode type");
+    if (table != 0x00F7DFB0 || !guest_mapped(table + 0x14)) return ManualMode::Blocked;
     const u32 op = ld32(P(table + 0x14));
-    if (op != 0x01389E80 || !guest_mapped(op + 4)) return deny("unverified coop descriptor");
+    if (op != 0x01389E80 || !guest_mapped(op + 4)) return ManualMode::Blocked;
+    // Only the observed solo table and its specific constant -1 stub qualify.
     const u32 code = ld32(P(op));
-    // This exact slot in the tested solo mode is a constant -1 stub (li r3,-1;
-    // blr), not a boolean false. Never accept -1 from an arbitrary mode object.
-    if (code != 0x00870E78 || code < kz_text_begin || code >= kz_text_end || !kz_func_table[(code - kz_text_begin) / 4]) return deny("unverified coop predicate");
-    if (report) kz_log("manual saves: solo campaign menu allowed");
-    return true;
+    if (code != 0x00870E78 || code < kz_text_begin || code >= kz_text_end ||
+        !kz_func_table[(code - kz_text_begin) / 4]) return ManualMode::Blocked;
+    return profile ? ManualMode::Solo : ManualMode::Transition;
 }
+static bool manual_probe_solo(PPUContext&, bool gameplay = true) {
+    return manual_mode() == ManualMode::Solo &&
+        (!gameplay || (film_state == FILM_NONE && !kz3_film_on() && !kz3_cut_scene() && !kz3_death_camera()));
+}
+static void manual_leave_play(bool main_menu);
 static const std::string manual_dialogs=R"gum(<dialog id="dlg_slots" label="MANUAL SAVES (BETA)" cancelable="true">
     <dialogoption id="ms1" label="SLOT 1" value="slot1"/>
     <dialogoption id="ms2" label="SLOT 2" value="slot2"/>
@@ -545,13 +538,13 @@ static const std::string manual_dialogs=R"gum(<dialog id="dlg_slots" label="MANU
 )gum";
 static std::string manual_slot_script(bool campaign) {
     const std::string owner=campaign ? "campaignscript" : "optionsscript";
-    return "global msOwner = \""+owner+"\""+nl+R"lua(global msAction = ""
+    std::string script = "global msOwner = \""+owner+"\""+nl+R"lua(global msAction = ""
 global msIndex = ""
 function PortAllowsQuickSlot(action)
     return action == "load" or action == "campaign" or action == "delete"
 end
 function PortSlots(action)
-    ceTrace("PORTjopening")
+    if ceTrace("PORTjopening") ~= "1" then return end
     msAction = action
     msIndex = ""
     local title = "LOAD MANUAL SAVE"
@@ -642,13 +635,18 @@ function PortSlotConfirm(e)
     if e:GetSender():GetValue() == "yes" then PortSlotRun() else msIndex = "" end
 end
 )lua";
+    if (campaign) {
+        for (size_t i=0; (i=script.find("PORTj",i))!=script.npos; i+=6)
+            script.insert(i+5,"@");
+    }
+    return script;
 }
 #endif
 static bool k3_campaign_pause(std::string& s) { // The game quits when its fade is over (FadeDone). Closing the menu before that, with circle or START, left the game going with its sound faded: not while it fades
+#if KZ_GAME == 3 && defined(_WIN32)
     const std::string quit = "<listitem class=\"campoptions\" label=\"@key{menu_quit}\" value=\"OnQuitClose\" onaccept=\"script(optionsscript,OpenDialog)\" />" + nl;
     if (!(k3_quit(s, "optionsscript", "campoptions", quit, "")
         && replace_once(s, "oncancel=\"quit()\"", "oncancel=\"script(optionsscript, BackToGame)\"") && replace_once(s, "function BackToGame()" + nl, "function BackToGame()" + nl + "if (gCheckForFadeComplete) then" + nl + "return" + nl + "end" + nl))) return false;
-#if KZ_GAME == 3 && defined(_WIN32)
     if (!manual_probe_installed) return true;
     const std::string on = "\t\tfunction OnPageOn()" + nl;
     const std::string items=R"gum(<listitem class="campoptions" id="ltm_port_manual" label="MANUAL SAVES (BETA)" visible="false" onaccept="script(optionsscript, PortManual)"/>
@@ -688,7 +686,8 @@ gRoot:GetTag("ltm_port_cancel"):SetVisible(visible and waiting)
     kz_log("manual saves: campaign pause page %s", added ? "patched" : "not patched");
     return added;
 #else
-    return true;
+    return k3_quit(s, "optionsscript", "campoptions", "<listitem class=\"campoptions\" label=\"@key{menu_quit}\" value=\"OnQuitClose\" onaccept=\"script(optionsscript,OpenDialog)\" />" + nl, "")
+        && replace_once(s, "oncancel=\"quit()\"", "oncancel=\"script(optionsscript, BackToGame)\"") && replace_once(s, "function BackToGame()" + nl, "function BackToGame()" + nl + "if (gCheckForFadeComplete) then" + nl + "return" + nl + "end" + nl);
 #endif
 }
 static bool k3_match_pause(std::string& s) { // PC SETTINGS above QUIT, as the game's own settings stand there
@@ -751,20 +750,25 @@ end
 )lua";
     // Both a chosen slot and a pending cross-mission restore launch here.
     const std::string select="<listitem id=\"ltm_select\"";
-    const std::string row="<listitem id=\"ltm_manual_load\" label=\"LOAD MANUAL SAVE (BETA)\" onaccept=\"script(campaignscript,PortManualLoad)\"/>"+nl;
+    const std::string row="<listitem id=\"ltm_manual_load\" visible=\"false\" label=\"LOAD MANUAL SAVE (BETA)\" onaccept=\"script(campaignscript,PortManualLoad)\"/>"+nl;
     const std::string info=R"lua(elseif (selected_item == "ltm_manual_load") then
                 gRoot:GetTag("txt_info_header"):SetValue("MANUAL SAVES (BETA)")
                 gRoot:GetTag("txt_info"):SetValue("Load a solo campaign slot. Continue uses the normal checkpoint. Magazines may refill and bodies may disappear.")
             )lua";
     const std::string select_info="elseif (selected_item == \"ltm_select\") then";
     const std::string on="function OnPageOn()";
+    const std::string init=R"lua(
+local manual = ceTrace("PORTjlobby") == "1"
+gRoot:GetTag("ltm_manual_load"):SetVisible(manual)
+gRoot:GetTag("ltm_manual_load"):SetEnabled(manual)
+)lua";
     const std::string script=route+manual_slot_script(true)+
         "function PortManualLoad()"+nl+"    PortSlots(\"campaign\")"+nl+"end"+nl;
     const std::string data="<data id=\"login\"";
     const bool ok=replace_once(s,select,row+select) &&
         replace_once(s,data,manual_dialogs+data) &&
         replace_once(s,select_info,info+select_info) &&
-        replace_once(s,on,script+on) &&
+        replace_once(s,on,script+on+init) &&
         replace_once(s,focus,focus+"\t\t\tPortLaunchManual()"+nl);
     kz_log("manual saves: campaign slot menu %s",ok ? "patched" : "unchanged");
     return ok;
@@ -782,10 +786,9 @@ static bool k3_main(std::string& s) { // the main menu: PC SETTINGS and TROPHIES
         s.insert(pos+tail.size(),"if ceTrace(\"PORTjreturn\") == \"1\" then "+enter+" end"+nl);
     }
 #endif
-    const bool patched=replace_once(s, opt, opt + k3_items("ltm_port_pc", "PC SETTINGS", (std::string("open(") + k3_pc_page + ")").c_str(), "") + k3_items("ltm_port_tro", "TROPHIES", (std::string("open(") + k3_tro_page + ")").c_str(), ""))
+    return replace_once(s, opt, opt + k3_items("ltm_port_pc", "PC SETTINGS", (std::string("open(") + k3_pc_page + ")").c_str(), "") + k3_items("ltm_port_tro", "TROPHIES", (std::string("open(") + k3_tro_page + ")").c_str(), ""))
         && k3_quit(s, "mainmenuscript", "", "<listitem label=\"@key{menu_credits}\" onaccept=\"open(file:///campaign/endcreditsmain.gum)\"/>" + nl, "\t<data id=\"login\" src=\"object://login\" ondatachanged=\"script(mainmenuscript, LoginCallback)\"/>" + nl)
         && replace_once(s, "\t\tfunction OnPageOn()" + nl, "\t\tfunction OnPageOn()" + nl + "ceTrace(\"PORTm0\")" + nl + "PortShow(\"ltm_port_pc\", PortLang())" + nl + "PortShow(\"ltm_port_tro\", PortLang())" + nl);
-    return patched;
 }
 static bool k3_pause(std::string& s) { // OPTIONS of the pause menu: PC SETTINGS last
     const std::string last = "label=\"@key{menu_controller_move}\" onaccept=\"open(file:///common/movesettings.gum)\" enabled=\"@data{settings:controller/show_move_settings/text()}\" />" + nl;
@@ -947,7 +950,11 @@ static void trace_call(PPUContext& ctx, u8* base) { // "PORTK5": row 5 of the co
         break;
 #endif
     case 'p': text = std::string("ltm_port_") + pc_page + "_"; pc_page = "disp"; break; // PC SETTINGS opens, or comes back: the entry of the page that was open
-    case 'm': in_match = t[5] == '1'; if (!in_match) trophy_rows_prepare(); /* the icons get ready behind the menu */ ctx.r[3] = 0; return; // the main menu, or the pages of a match (in_match, port_settings.h)
+    case 'm': in_match = t[5] == '1';
+#if KZ_GAME == 3 && defined(_WIN32)
+        if (manual_probe_installed) manual_leave_play(!in_match);
+#endif
+        if (!in_match) trophy_rows_prepare(); /* the icons get ready behind the menu */ ctx.r[3] = 0; return; // the main menu, or the pages of a match (in_match, port_settings.h)
     case 'g': if (cheats_playing()) text = "1"; break; // CHEATS: is it opened from a level
     case 'Q': sysutil_request_exit(); ctx.r[3] = 0; return; // QUIT TO DESKTOP, as closing the window does
     case 'L': text_lang_set(atoi(t + 5)); ctx.r[3] = 0; return; // the page's language (says_lang)
@@ -994,6 +1001,17 @@ static void hook_trace(u32 entry, u32 name, u32 stub) { // entry: {name, descrip
 static PPUFunc* manual_probe_time_orig;
 static void manual_probe_time(PPUContext& ctx, u8* base) {
     static thread_local bool inside = false;
+    if (inside || (!quick_edge.load() && !manual_probe_request.load() &&
+        !manual_probe_disk_pending.load() && probe_route.load()==ManualRoute::Idle)) {
+        manual_probe_time_orig(ctx,base);
+        return;
+    }
+    const auto mode=manual_mode();
+    if (mode!=ManualMode::Solo) {
+        if (mode==ManualMode::Blocked || probe_stage_now()==ManualRoute::Idle) manual_leave_play(false);
+        manual_probe_time_orig(ctx,base);
+        return;
+    }
     if (manual_probe_disk_pending.load() &&
         (GetTickCount64() - manual_probe_since.load() > 15000 || manual_probe_world.load() != manual_probe_game())) {
         const int expired=manual_probe_disk_pending.exchange(0);
@@ -1005,10 +1023,10 @@ static void manual_probe_time(PPUContext& ctx, u8* base) {
     // A new level owns a new world and save manager. Only arm a restore
     // once play has started, with a complete native checkpoint to preserve.
     bool arriving=false;
-    const bool waiting=!inside && probe_stage_now()==ManualRoute::Waiting;
+    const bool waiting=probe_stage_now()==ManualRoute::Waiting;
     // Consume a press once, even if this frame rejects it. Never carry a
     // menu or cutscene press forward to the next playable section.
-    if (!inside && quick_edge.load()) {
+    if (quick_edge.load()) {
         const u64 edge=quick_edge.exchange(0);
         const int op=(int)(edge & 3);
         if (op && GetTickCount64()-(edge>>2)<250 && probe_route.load()==ManualRoute::Idle &&
@@ -1066,7 +1084,7 @@ static void manual_probe_time(PPUContext& ctx, u8* base) {
         }
     }
     int queued = manual_probe_request.load();
-    if (!inside && queued) {
+    if (queued) {
         const bool quick = queued==quick_load_request || queued==quick_save_request;
         const int requested = quick ? (queued==quick_save_request ? 1 : 2) : queued;
         const bool changed_world = manual_probe_world.load() != manual_probe_game();
@@ -1125,7 +1143,9 @@ static void manual_probe_time(PPUContext& ctx, u8* base) {
                     const u8 difficulty=probe_active_difficulty();
                     kz_log("manual saves: difficulty code %u (0 unknown, 1-4 Recruit to Elite)",(unsigned)difficulty);
                     kz_log("manual saves: current level and section %.160s",context.c_str());
-                    if (!probe_context_ok(context)) {
+                    if (manual_probe_world.load()!=manual_probe_game() || !manual_probe_solo(ctx)) {
+                        manual_leave_play(false);
+                    } else if (!probe_context_ok(context)) {
                         kz_log("manual saves: unavailable section identifier");
                         rsx::show_manual_notice(requested==1 ? rsx::SaveFailed : rsx::LoadCancelled);
                     } else if (!difficulty) {
@@ -1136,6 +1156,8 @@ static void manual_probe_time(PPUContext& ctx, u8* base) {
                         rsx::show_manual_notice(requested==1 ? rsx::SaveFailed : rsx::LoadCancelled);
                     } else if (requested==2 && (!probe_disk_read(index,probe_loaded,saved) || (arriving && probe_loaded!=probe_target))) {
                         rsx::show_manual_notice(requested==1 ? rsx::SaveFailed : rsx::LoadCancelled);
+                    } else if (manual_probe_world.load()!=manual_probe_game() || !manual_probe_solo(ctx)) {
+                        manual_leave_play(false);
                     } else if (requested==2 && (saved!=context || (probe_loaded[61] && probe_loaded[61]!=difficulty))) {
                         kz_log("manual saves: slot needs %.128s difficulty code %u",saved.c_str(),(unsigned)probe_loaded[61]);
                         // The slot dialog confirmed leaving gameplay, or the

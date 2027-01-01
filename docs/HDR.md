@@ -1,6 +1,6 @@
 # HDR (Killzone 3, 26 December 2026)
 
-PC SETTINGS > DISPLAY: **HDR** (OFF on a first start), **HDR BRIGHTNESS** (white in nits; AUTO: the "SDR content brightness" of that screen in Windows), **HDR HIGHLIGHTS** (the brightest light in nits; AUTO: what the screen says it can, at most five times white). NOT AVAILABLE: switched on, but the screen shows no HDR now (Windows' own HDR switch is off, or it has none); the picture is then as without. Taken over from K2XPC (`docs/HDR.md` there), same curve, same rows.
+PC SETTINGS > DISPLAY: **HDR** (OFF on a first start), **HDR BRIGHTNESS** (white in nits; AUTO: the "SDR content brightness" of that screen in Windows), **HDR HIGHLIGHTS** (the brightest light in nits; AUTO: what the screen says it can, at most twice white; until 1.2.4 five times, which made white uniforms in strong light shine like lamps: 600 to 1000 nits in the prologue, issue 76). NOT AVAILABLE: switched on, but the screen shows no HDR now (Windows' own HDR switch is off, or it has none); the picture is then as without. Taken over from K2XPC (`docs/HDR.md` there), same curve, same rows.
 
 ## What there is to show
 

@@ -35,7 +35,7 @@ file(WRITE ${CMAKE_BINARY_DIR}/programs.cpp "#include <kz/spu_context.h>\nnamesp
 add_library(jobs OBJECT ${SRC})
 target_include_directories(jobs PRIVATE ${INC})
 target_compile_options(jobs PRIVATE -march=x86-64-v3 -fno-strict-aliasing /O2 /EHs-c- /GR- /GS- -Z7 /clang:-gline-tables-only -Wno-unused-label /clang:-frounding-math /clang:-fdenormal-fp-math=preserve-sign /clang:-ffp-contract=off ${FLAGS})
-add_executable(replay replay.cpp ${CMAKE_BINARY_DIR}/programs.cpp)
+add_executable(replay replay.cpp ../../runtime/src/probe_search.cpp ${CMAKE_BINARY_DIR}/programs.cpp)
 target_include_directories(replay PRIVATE ${INC})
 target_compile_options(replay PRIVATE -march=x86-64-v3 -O2 -EHsc -D_CRT_SECURE_NO_WARNINGS -Z7)
 target_link_libraries(replay PRIVATE jobs)

@@ -47,7 +47,7 @@ HOOK(00085ECC) { // start (manager, 1 = without the dialog)
 // What a network error leads to: 0 the page "network error" (CONNECT/NETWORKERROR.GUM), 1 nothing, 2 back to the main menu without a word. The sign-in dialog's
 // "cancelled" is a 2, because the console's own window has told the player what is wrong. This port has no such window, so the game's page
 // says it; the game has a text for this very code (menu_neterror_-2146238064), in all its languages.
-HOOK(001527D0) { const u32 code = (u32)ctx.r[4]; orig_001527D0(ctx, base); if (code == 0x80130190 && (u32)ctx.r[3] == 2) { ctx.r[3] = 0; once("network error 80130190 is shown by the game's page", 0); } }
+HOOK(001527D0) { const u32 code = (u32)ctx.r[4]; orig_001527D0(ctx, base); kz_log("the game's network error %d (%08X), leads to %d", (s32)code, code, (s32)ctx.r[3]); if (code == 0x80130190 && (u32)ctx.r[3] == 2) { ctx.r[3] = 0; once("network error 80130190 is shown by the game's page", 0); } }
 
 // Close (network session: +20 what for, 5 nothing; +56 closing; +64 step, 0 closed; +68 state, 4 failed). After a failed login the game closes the session
 // (4D5AA8) and, as its state can stay 4 for one more frame, sometimes once more. By then it is closed, step 0, in which nobody

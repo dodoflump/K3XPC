@@ -15,6 +15,7 @@ mkdir -p "$O/sdk/include/kz" "$O/sdk/game" "$O/sdk/lib" "$O/sdk/shaders" "$O/too
 set -e
 cp "$B/K3XPC.exe" "$O/"; cp "$B/K3XPC.lib" "$O/sdk/lib/"
 for f in README THIRD_PARTY; do sed 's/$/\r/' tools/package/$f.txt > "$O/$f.txt"; done
+{ printf '\nOnline play\n\n'; cat online/LICENSE.txt; } | sed 's/\r*$/\r/' >> "$O/THIRD_PARTY.txt"
 sed 's/\r*$/\r/' tools/package/data_folder_note.txt > "$O/UPDATE AND GAME DATA HERE/READ ME - WHAT GOES HERE.txt"   # the launcher writes the same note when it is missing (launcher_data.inc)
 cp runtime/include/kz/*.h "$O/sdk/include/kz/"
 cp runtime/game/game_module.cpp runtime/game/fltused.cpp "$B/k3xpc_game.def" "$O/sdk/game/"; cp tools/pgo/game_k3.profdata "$O/sdk/"

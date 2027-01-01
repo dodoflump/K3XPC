@@ -357,7 +357,7 @@ void game_sleep(PPUContext& ctx) {
     if (KZ_GAME == 3 && us <= 100 && short_poll()) {
         if (static const bool tl = getenv("KZ_TIMELINE") != nullptr; tl && main_timeline()) { // tests: each wait of the main thread, where it began ("mw begin": the caller, and the label value awaited at 65000) and how long the one before took ("mw was")
             thread_local u64 began, last_end; thread_local u32 last_lr; const u64 t = gcm_time_ns(); const u32 lr = (u32)ctx.lr;
-            if (t - last_end > 30000 || lr != last_lr) { if (began) timeline("mw was", last_lr, (u32)(last_end - began)); began = t; timeline("mw begin", lr, lr == 0x65000 ? (u32)ctx.r[5] : 0); }
+            if (t - last_end > 30000 || lr != last_lr) { if (began) timeline("mw was", last_lr, (u32)(last_end - began)); began = t; timeline("mw begin", lr, lr == 0x65000 ? (u32)ctx.r[5] : 0); if (lr == 0x8B5F4) { u32 sp = (u32)ld64(g_mem + (u32)ctx.r[1]), f[8] = {}; for (u32& x : f) { sp = (u32)ld64(g_mem + sp); if (sp < 0x10000) break; x = (u32)ld64(g_mem + sp + 16); } timeline("mw from", f[0], f[1]); timeline("mw above", f[2], f[3]); timeline("mw higher", f[4], f[5]); timeline("mw top", f[6], f[7]); } } // ("mw from", "mw above": who called that, outwards)
             static const bool fast = [] { const char* e = getenv("KZ_MAIN_POLL"); return !e || *e != '0'; }(); if ((u32)ctx.lr == 0x8B5F4) { thread_local u64 last; if (t - last > 1000000) main_loop_start = t; last = t; }
             sleep_us(fast ? std::min<u64>(us, 3) : us); last_end = gcm_time_ns(); last_lr = lr; return; }
         static const bool fast = [] { const char* e = getenv("KZ_MAIN_POLL"); return !e || *e != '0'; }();

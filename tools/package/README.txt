@@ -20,6 +20,8 @@ Put this folder somewhere you can write to (not Program Files).
    room for other programs. Each compiler can need 256 MB of memory.
 4. PLAY.
 
+ONLINE is for MULTIPLAYER and off by default. It needs a server that somebody runs: a public one if there is one, or one you got a link for.
+
 DESKTOP SHORTCUT in the launcher puts a shortcut on your desktop that starts the game straight away, without the launcher. If something is
 missing, it opens the launcher instead. In Steam, add K3XPC.exe and write  --play  in its launch options for the same.
 K3XPC up to 1.1.0 had K3XPC Skip Launcher.exe for this. An old one still works; you can delete it.

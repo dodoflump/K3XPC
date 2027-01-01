@@ -244,6 +244,8 @@ addresses moved by fixed steps, and writes `two_XXXXX()` beside the ordinary fun
 taken as fixed are in range and the matrix addresses do not reach the output, and computes the rounds in blocks; if any float leaves the range in which PC and SPU arithmetic agree, or a look fails, it returns
 false with nothing changed and the ordinary translation runs. Registers left behind are those of the last round. `--no-pairs` leaves it out; the output is then the same as before, byte for byte.
 - In use: the six skinning loops of wws55 (05210, 05670, 05c50, 05e60, 05fd0, 060a0; 135,000 rounds a frame at the checkpoint). No other loop of the 68 programs is of this kind with something to gain.
+- `spu_waves.cpp` does the same for the water's transforms (wws46), which work in place: that no two rounds touch the same numbers is known from a list there, not proven, so the program is named by its hash and the recorded jobs must come out the same.
+- Two programs get a line of their own at the start of a function (`halves_of` in `spu_emit.cpp`): geometry for two threads (wws18) and the light probes by hand (wws15). docs/SPEED.md.
 - `tests/pairs/run.sh [runs]`: random local stores, registers, numbers (also denormals, infinities, NaN patterns), ranges that touch, odd addresses, 1 to 540 rounds: all of local store and all 128 registers equal.
   A round: 16.2 -> 10.9, 27.6 -> 17.3, 6.8 -> 3.5, 2.8 -> 1.9, 1.8 -> 0.9, 1.4 -> 0.6 ns. In the game wws55 went from 2.06 to 1.40 ms of worker time a frame.
 

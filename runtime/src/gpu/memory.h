@@ -23,10 +23,11 @@ inline bool res_apart(u32 w) { return res_factor() < 1 && !(w & (w - 1)); }
 // SHADOW QUALITY: the maps the lights draw their shadows into (square, 16 bits deep, one sample, nothing drawn beside the depth; at most 1024x1024 in the campaign) are shadow_scale times as large as the engine
 // asked for; 0: they grow with the picture like everything else. The programs read them with coordinates from 0 to 1 and compare between texels, so a larger map gives the same shadow with a finer edge.
 // The engine uses the same memory for small pictures (320x180 behind the pause menu) and their depth, which are no maps.
-extern u32 shadow_scale; inline bool shadow_map(u32 zfmt, u32 w, u32 h) { return zfmt == 1 && w == h; }
+extern bool sun_soft; extern u32 shadow_scale; inline bool shadow_map(u32 zfmt, u32 w, u32 h) { return zfmt == 1 && w == h; }
 // MSAA: how many samples the engine's two-sample surfaces really have (2, 4 or 8), and how they become one picture: 0 the console's filter, 1 their mean, 2 the first one alone (no antialiasing).
 extern u32 ms_n, ms_resolve; inline u32 ms_of(u32 samples) { return samples == 2 ? ms_n : samples; }
 void surfaces_reset();                                                 // gives everything back to the guest and forgets all surfaces, before the factor changes
+extern u32 copies_done;                                                // advances whenever the queue itself writes guest memory: together with guest_tick, is what was read there still right? (guest_stamp, state.cpp)
 extern u32 guest_tick;                                                 // advances whenever the guest may legitimately have changed memory the RSX will read
 
 struct Format {                                                        // an RSX texture format

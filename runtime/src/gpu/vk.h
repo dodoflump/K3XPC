@@ -87,7 +87,7 @@ using Fn = std::function<void(VkCommandBuffer)>;
 struct Upload { VkImage i; VkImageAspectFlags aspect; VkImageLayout from, to; bool waits; u32 first, count; }; // waits: an earlier batch may still read the image
 struct Batch {
     u64 id = 0; VkCommandPool pool = VK_NULL_HANDLE; VkCommandBuffer pre_cb, cb; VkFence fence = VK_NULL_HANDLE; std::atomic<bool> submitted{ false }, shown{ true }; /* false while the shower still waits for the fence */
-    std::vector<Cmd> cmds; std::vector<DrawCmd> draws; std::vector<PassBegin> passes; std::vector<Fn> fns, pre; std::vector<Upload> uploads; std::vector<VkBufferImageCopy> regions; /* of the uploads, one after the other */ bool pre_waits = false; /* pre overwrites vertices that an earlier batch may still read */
+    std::vector<Cmd> cmds; std::vector<DrawCmd> draws; std::vector<PassBegin> passes; std::vector<Fn> fns, pre; std::vector<Upload> uploads; std::vector<VkBufferImageCopy> regions; /* of the uploads, one after the other */ struct SetWrite { VkDescriptorSet set; VkDescriptorImageInfo images[16]; }; std::vector<SetWrite> set_writes; /* texture_set: the recorder tells the driver */ bool pre_waits = false; /* pre overwrites vertices that an earlier batch may still read */
     VkQueryPool queries = VK_NULL_HANDLE, times = VK_NULL_HANDLE; u64 sent_ns = 0; u32 query_count = 0; std::vector<u64> marks; std::vector<std::pair<const char*, u32>> fn_names; /* what each time stamp behind the first two ends */
     Present present;
     std::vector<std::function<void()>> done;                           // run on the front end once the GPU has finished the batch
@@ -97,7 +97,7 @@ struct Batch {
 };
 constexpr u32 QUERIES_PER_BATCH = 2048;
 void chore(const Chore& c);                                            // n: bytes read at src, which lies in guest memory
-void chores_settle();                                                  // on return all of them are done; the queue thread helps
+void chores_settle(u64 upto = ~0ull);                                  // on return all of them, of the batches up to this one, are done; the queue thread helps
 void chores_before_write(u32 ea, u32 size);                            // the same, if one of them reads these pages
 extern Batch* cur;                                                     // the batch being filled; never null after vk_init
 extern u64 stat_gpu_ns;                                                // time the GPU spent in finished batches
@@ -105,6 +105,8 @@ void batch_submit();                                                   // hands 
 extern void (*batch_closing)();                                        // called before a batch is handed over, to finish its commands
 void batch_wait(u64 id);                                               // returns once batch id is finished and its done list has run
 void batch_poll();                                                     // runs done lists of finished batches without waiting
+bool batch_wanted();                                                   // would the graphics card run out of work before long?
+extern u32 batch_least, batch_most;                                    // draws: fewer are not sent off by themselves, more are not collected
 bool batch_busy();                                                     // anything submitted and not finished?
 u64 batch_finished();                                                  // id of the last finished batch
 extern const bool marks_on;                                             // KZ_GPU_PASSES
@@ -124,6 +126,8 @@ RingPtr const_alloc(u32 size);                                         // ring_r
 // Vertex memory: one device-local buffer that holds a mirror of RSX-local memory followed by a ring for changing vertices. The ring
 // is written through host memory and copied before the batch's own draws.
 extern Buffer vmem; extern VkDeviceSize vmem_ring_base;
+constexpr u64 VERTEX_AGAIN = 8u << 20, INDEX_AGAIN = 16u << 20;        // so far back a draw may use what was put there for an earlier one; ring_room() keeps as much untouched behind what is in use
+u64 vring_at(); u64 ring_at();                                         // how much has ever been put into each
 RingPtr vring_alloc(u32 size, u32 phase);                              // off is relative to vmem; off % 4 == phase
 
 // Layout transitions, with a full dependency on earlier writes. Must be called outside a render pass.

@@ -157,6 +157,25 @@ static std::atomic<u64> probe_until{0};
 
 static std::vector<u8> probe_target;
 static std::atomic<bool> probe_skip_once{false};
+// The main menu is a necessary stop only for an intentional cross-mission
+// load. Never carry a hotkey, in-flight write, or screen cover into a match.
+static void manual_leave_play(bool main_menu) {
+    manual_gameplay_allowed=false;
+    manual_soldier_world=0;
+    quick_edge=0;
+    manual_probe_request=0;
+    manual_probe_disk_pending=0;
+    manual_probe_world=0;
+    manual_probe_since=0;
+    probe_skip_once=false;
+    rsx::show_manual_notice(rsx::ClearManualNotices);
+    if (main_menu && probe_route.load()==ManualRoute::Returning &&
+        GetTickCount64()<=probe_until.load() && manual_mode()!=ManualMode::Blocked) return;
+    manual_selected_slot=0;
+    manual_cover_until=0;
+    probe_route=ManualRoute::Idle;
+    probe_until=0;
+}
 static void probe_stage(ManualRoute next, u64 ms) {
     probe_until=GetTickCount64()+ms;
     probe_route=next;
@@ -172,6 +191,25 @@ static ManualRoute probe_stage_now() {
             kz_log("manual saves: cancelled expired campaign transition");
         }
     return probe_route.load();
+}
+// Called by the soldier update, including the first tick of a new world.
+void manual_soldier_tick(PPUContext&) {
+    const auto mode=manual_mode();
+    if (mode==ManualMode::Solo) {
+        manual_soldier_world.store(manual_probe_game());
+        manual_gameplay_allowed=true;
+        return;
+    }
+    if (mode==ManualMode::Transition && probe_stage_now()!=ManualRoute::Idle) {
+        // No input while the mode object is being replaced. The pending
+        // campaign launch must survive this gap to reach the new section.
+        manual_gameplay_allowed=false;
+        manual_soldier_world=0;
+        quick_edge=0;
+        return;
+    }
+    if (manual_gameplay_allowed || quick_edge || manual_probe_request || manual_probe_disk_pending ||
+        manual_cover_until || probe_route.load()!=ManualRoute::Idle) manual_leave_play(false);
 }
 static bool probe_launch_ok(const std::vector<u8>& d) {
     return d.size()>probe_disk_header && d[61] && d[61]<=4 &&
@@ -194,6 +232,23 @@ static bool probe_begin(int index, ManualRoute stage) {
 // Use the campaign menu to start it, without touching the Continue record.
 static std::string probe_menu(PPUContext& ctx,const char* op) {
     if (!manual_probe_installed) return "0";
+    const auto mode=manual_mode();
+    if (mode==ManualMode::Blocked) {
+        manual_leave_play(false);
+        return "0";
+    }
+    // Only CampaignLobby.gum sends the @ picker commands. It can browse
+    // and launch a campaign, never write, delete or restore a live buffer.
+    const bool lobby=*op=='@';
+    if (lobby) ++op;
+    if (lobby || !strcmp(op,"lobby") || !strcmp(op,"launch")) {
+        if (manual_probe_game()) return "0";
+        if (!strcmp(op,"lobby")) return "1";
+    } else if (mode!=ManualMode::Solo && strcmp(op,"return") && strcmp(op,"early") &&
+        strcmp(op,"basic") && strcmp(op,"skip") && probe_route.load()!=ManualRoute::Armed) {
+        return "0";
+    }
+    if (!strcmp(op,"keys")) return mode==ManualMode::Solo ? "1" : "0";
     if (!strcmp(op,"savekey") || !strcmp(op,"loadkey")) {
         const int key=kbm_binding(*op=='s' ? A_QUICK_SAVE : A_QUICK_LOAD);
         return key ? kbm_key_name(key) : "UNBOUND";
@@ -227,7 +282,7 @@ static std::string probe_menu(PPUContext& ctx,const char* op) {
         return "1";
     }
     if (!strcmp(op,"skip")) {
-        if (stage!=ManualRoute::Waiting || !probe_skip_once.exchange(false)) return "0";
+        if (stage!=ManualRoute::Waiting || !manual_restore_cover() || !probe_skip_once.exchange(false)) return "0";
         manual_cover_until=probe_until.load();
         kz_log("manual saves: loading complete, skipping campaign loading movie");
         return "1";
@@ -304,7 +359,8 @@ static std::string probe_menu(PPUContext& ctx,const char* op) {
             return row.substr(0,1);
         }
         kz_log("manual saves: %s requested",op);
-        if (verb=="campaign") return probe_begin(index,ManualRoute::Lobby) ? "1":"0";
+        if (lobby) return verb=="campaign" && probe_begin(index,ManualRoute::Lobby) ? "1":"0";
+        if (verb=="campaign") return "0";
         if (index==quick_slot && verb!="load" && verb!="delete") return "0";
         if (!manual_probe_solo(ctx) || !manual_player_ready()) return "0";
         const auto row=probe_row(index);
@@ -360,10 +416,15 @@ static bool probe_prepare_capture(u32 manager) {
 static void probe_disk_tick(PPUFunc* orig, PPUContext& ctx, u8* base) {
     static thread_local bool nested = false;
     static thread_local u32 last_state = ~0u;
-    if (nested || !manual_probe_disk_pending.load()) { last_state = ~0u; orig(ctx, base); return; }
+    const int pending=manual_probe_disk_pending.load();
+    if (nested || (pending!=1 && pending!=2)) { last_state = ~0u; orig(ctx, base); return; }
+    if (!manual_probe_solo(ctx, false)) {
+        manual_leave_play(false);
+        orig(ctx,base);
+        return;
+    }
     const u32 world = manual_probe_game(), manager = world + 0x17C;
-    if (!world || world != manual_probe_world.load() || GetTickCount64() - manual_probe_since.load() > 15000 ||
-        !manual_probe_solo(ctx, false)) {
+    if (!world || world != manual_probe_world.load() || GetTickCount64() - manual_probe_since.load() > 15000) {
         const int cancelled=manual_probe_disk_pending.exchange(0);
         manual_cover_until=0;
         if (cancelled) rsx::show_manual_notice(cancelled==1 ? rsx::SaveFailed : rsx::LoadCancelled);
@@ -374,7 +435,7 @@ static void probe_disk_tick(PPUFunc* orig, PPUContext& ctx, u8* base) {
     }
     const u32 before_state = ld32(P(manager + 4));
     if (before_state != last_state) { last_state = before_state; kz_log("manual saves: disk load native state %u", before_state); }
-    if (manual_probe_disk_pending.load()==1) {
+    if (pending==1) {
         const u32 count=ld32(P(manager+8)), queue=ld32(P(manager+12));
         if ((count && (count!=1 || !probe_disk_range(queue,12) || ld32(P(queue))>2 || P(queue+4)[0])) ||
             ld32(P(manager+0x2c)) || ld32(P(manager+0x30))) {
@@ -396,10 +457,20 @@ static void probe_disk_tick(PPUFunc* orig, PPUContext& ctx, u8* base) {
         }
         const u32 n=ld32(P(manager+0x38));
         const bool changed=n!=old_n || memcmp(previous.data(),P(at),old_n)!=0;
-        if(!changed) return;
+        if (!changed) {
+            if (!manual_probe_solo(ctx, false)) manual_leave_play(false);
+            return;
+        }
         std::vector<u8> data;
         if (probe_matches_checkpoint(P(at),n,previous.data(),old_n)) data.assign(P(at),P(at)+n);
         memcpy(P(at),previous.data(),old_n); st32(P(manager+0x38),old_n);
+        // A native callback can change modes. Restore the checkpoint first,
+        // then recheck ownership before committing anything to a custom slot.
+        if (manual_probe_disk_pending.load()!=pending || manual_probe_world.load()!=world ||
+            !manual_probe_solo(ctx, false)) {
+            manual_leave_play(false);
+            return;
+        }
         const int index=probe_index.load();
         const bool ok=!data.empty() && probe_write(index,data);
         rsx::show_manual_notice(ok ? (index==quick_slot ? rsx::QuickSaveComplete : index) : rsx::SaveFailed);
@@ -423,6 +494,12 @@ static void probe_disk_tick(PPUFunc* orig, PPUContext& ctx, u8* base) {
     const u32 n = (u32)slot.size() - probe_disk_header;
     const u32 backup_n = std::max(old_n, n);
     std::vector<u8> previous(P(at), P(at) + backup_n);
+    if (manual_probe_disk_pending.load()!=pending || manual_probe_world.load()!=world ||
+        manual_probe_game()!=world || !manual_probe_solo(ctx, false)) {
+        manual_leave_play(false);
+        orig(ctx,base);
+        return;
+    }
     memcpy(P(at), slot.data() + probe_disk_header, n);
     st32(P(manager + 0x38), n);
     nested = true;
@@ -433,15 +510,18 @@ static void probe_disk_tick(PPUFunc* orig, PPUContext& ctx, u8* base) {
         const u32 state = ld32(P(manager + 4));
         memcpy(P(at), previous.data(), previous.size());
         st32(P(manager + 0x38), old_n);
+        if (manual_probe_disk_pending.load()!=pending || manual_probe_world.load()!=world ||
+            !manual_probe_solo(ctx, false)) {
+            manual_leave_play(false);
+            return;
+        }
         if (state != 2) {
             manual_probe_disk_pending = false;
             if (manual_restore_cover()) manual_cover_until=GetTickCount64()+350;
             kz_log("manual saves: disk buffer supplied (%u bytes), native state %u, previous native buffer restored; verify gameplay", n, state);
         }
     } else {
-        manual_probe_disk_pending = false;
-        manual_cover_until=0;
-        rsx::show_manual_notice(rsx::LoadCancelled);
+        manual_leave_play(false);
         kz_log("manual saves: world changed during disk load; old guest buffer no longer safe to access; verify gameplay");
     }
 }

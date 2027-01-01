@@ -7,6 +7,8 @@
 #if KZ_GAME == 3 && defined(_WIN32)
 // Only expose the beta controls once the game and save hooks have been verified.
 inline std::atomic<bool> manual_probe_installed{false};
+// Only the guest thread checks the game mode. The window thread reads this flag.
+inline std::atomic<bool> manual_gameplay_allowed{false};
 inline std::atomic<u32> manual_soldier_world{0};
 // One fresh key edge, consumed on the campaign scripting thread.
 inline std::atomic<u64> quick_edge{0};
@@ -16,8 +18,8 @@ inline std::atomic<s64> shot_x, shot_y;                                // where 
 inline std::atomic<s64> circled, sided;                                // for valves: thousandths of a radian the mouse went round clockwise, and counts to the right in straight strokes
 inline std::atomic<int> bound[A_COUNT];                                // action -> key
 inline std::atomic<float> mouse_speed{ 10 }, aim_speed{ 100 }, vehicle_speed{ 10 }, vehicle_up{ 70 }; // VEHICLE VERTICAL: up and down in exoskeletons and vehicles, per cent of sideways, mounted guns not. VEHICLE SENSITIVITY: vehicles, exoskeletons, mounted guns. AIM SENSITIVITY: per cent of the mouse's while aiming, on top of what the sights enlarge (zoom_factor in kz3_input.cpp)
-inline std::atomic<bool> aim_assist;                                   // AIM ASSIST: with the mouse, off unless asked for (kz3_input.cpp)
-inline std::atomic<bool> invert_y, toggle_aim, toggle_sprint, toggle_crouch;
+inline std::atomic<bool> aim_assist; bool aim_assist_now();            // AIM ASSIST: with the mouse, off unless asked for (kz3_input.cpp). _now: as it counts in what is played now, off online whatever is set
+inline std::atomic<bool> invert_x, invert_y, toggle_aim, toggle_sprint, toggle_crouch;
 inline std::atomic<int> waiting{ -1 };                                 // the row of the options page that waits for a key
 inline std::atomic<u32> bindings_version{ 1 };
 inline std::atomic<float> cursor_x{ -1 }, cursor_y{ -1 }; inline std::atomic<u32> cursor_moves; // the pointer, in a picture of 1280x720

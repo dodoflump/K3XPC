@@ -1,6 +1,7 @@
 // Controllers on Linux, through SDL: it knows the PlayStation ones over USB and Bluetooth (with their motion sensors), Xbox and other pads, and the virtual pad that Steam makes of the Deck's own controls.
 // This is what ds4.cpp and ps3pad.cpp do on Windows (PlayStation controllers), and what XInput does there (all others).
 #include "pads.h"
+#include "../../runtime/src/gyro.h"
 #include <windows.h>
 #include "sdl_start.h"
 #include "../../runtime/src/pad.h"
@@ -13,12 +14,12 @@
 #include <vector>
 
 static std::mutex start_lock; bool sdl_start(SDL_InitFlags what) {
-    std::lock_guard g(start_lock); static const bool hints = [] { SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1"); SDL_SetHint(SDL_HINT_AUTO_UPDATE_JOYSTICKS, "0"); SDL_SetHint(SDL_HINT_APP_NAME, "Killzone 3"); SDL_SetHint(SDL_HINT_APP_ID, "k3xpc"); SDL_SetHint(SDL_HINT_AUDIO_DEVICE_STREAM_ROLE, "Game"); SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "0"); return true; }(); (void)hints; return SDL_InitSubSystem(what);
+    std::lock_guard g(start_lock); static const bool hints = [] { SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1"); SDL_SetHint(SDL_HINT_AUTO_UPDATE_JOYSTICKS, "0"); SDL_SetHint(SDL_HINT_APP_NAME, "Killzone 3"); SDL_SetHint(SDL_HINT_APP_ID, "k3xpc"); SDL_SetHint(SDL_HINT_AUDIO_DEVICE_STREAM_ROLE, "Game"); SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "0"); return true; }(); (void)hints; return SDL_WasInit(what) == what || SDL_InitSubSystem(what); // once only: SDL counts the starts in one byte. After 256 it would take the sound for not started, and starting it again frees all streams in use (SDL_QuitAudio)
 }
 static uint16_t ps3_axis(float v) { return (uint16_t)std::clamp((int)std::lround(512.0f + v), 0, 1023); }
 void pad_tilt(PadState& s, float t) { const float a = std::clamp(t, -1.0f, 1.0f) * 1.5707963f; s.sx = ps3_axis(113.0f * std::sin(a)); s.sy = ps3_axis(-113.0f * std::cos(a)); }
 
-struct Pad { SDL_JoystickID id; SDL_Gamepad* g; const char* kind; PadState st; uint8_t small = 0, large = 0; bool changed = false; uint64_t sent = 0; bool deck = false, senses = false; }; // deck: a Steam Deck's own controls or a Steam Controller of 2026
+struct Pad { SDL_JoystickID id; SDL_Gamepad* g; const char* kind; PadState st; uint8_t small = 0, large = 0; bool changed = false; uint64_t sent = 0; bool deck = false, senses = false; GyroSense* turned = nullptr; PadTriggerGate triggers{}; }; // deck: a Steam Deck's own controls or a Steam Controller of 2026
 static std::mutex lock; static std::vector<Pad> pads;
 static const char* kind_of(SDL_Gamepad* g) { switch (SDL_GetGamepadType(g)) { case SDL_GAMEPAD_TYPE_PS3: return "PS3"; case SDL_GAMEPAD_TYPE_PS4: return "PS4"; case SDL_GAMEPAD_TYPE_PS5: return "PS5"; default: return nullptr; } }
 static void read(Pad& p) {
@@ -35,7 +36,7 @@ static void scan() { // they may come and go
     int n = 0; SDL_JoystickID* ids = SDL_GetGamepads(&n); std::lock_guard l(lock);
     for (size_t i = 0; i < pads.size();) { if (SDL_GamepadConnected(pads[i].g)) { i++; continue; } kz_log("controller gone: %s", SDL_GetGamepadName(pads[i].g)); SDL_CloseGamepad(pads[i].g); pads.erase(pads.begin() + i); }
     for (int i = 0; ids && i < n; i++) if (std::none_of(pads.begin(), pads.end(), [&](const Pad& p) { return p.id == ids[i]; })) if (SDL_Gamepad* g = SDL_OpenGamepad(ids[i])) {
-        SDL_SetGamepadSensorEnabled(g, SDL_SENSOR_ACCEL, true); SDL_SetGamepadSensorEnabled(g, SDL_SENSOR_GYRO, true); pads.push_back({ ids[i], g, kind_of(g) }); Pad& p = pads.back(); const int made = SDL_GetGamepadVendor(g) == 0x28DE ? SDL_GetGamepadProduct(g) : 0; p.deck = made == 0x1205 || (made >= 0x1302 && made <= 0x1305); p.senses = SDL_GamepadHasSensor(g, SDL_SENSOR_ACCEL) && SDL_GamepadHasSensor(g, SDL_SENSOR_GYRO); const char* name = SDL_GetGamepadName(g); kz_log("controller: %s (%s, %04X:%04X)%s", name ? name : "?", pads.back().kind ? pads.back().kind : "Xbox layout", SDL_GetGamepadVendor(g), SDL_GetGamepadProduct(g), SDL_GamepadHasSensor(g, SDL_SENSOR_ACCEL) ? ", with motion sensors" : ""); }
+        SDL_SetGamepadSensorEnabled(g, SDL_SENSOR_ACCEL, true); SDL_SetGamepadSensorEnabled(g, SDL_SENSOR_GYRO, true); pads.push_back({ ids[i], g, kind_of(g) }); Pad& p = pads.back(); const int made = SDL_GetGamepadVendor(g) == 0x28DE ? SDL_GetGamepadProduct(g) : 0; p.deck = made == 0x1205 || (made >= 0x1302 && made <= 0x1305); p.senses = SDL_GamepadHasSensor(g, SDL_SENSOR_ACCEL) && SDL_GamepadHasSensor(g, SDL_SENSOR_GYRO); if (p.senses) p.turned = gyro_new(); const char* name = SDL_GetGamepadName(g); kz_log("controller: %s (%s, %04X:%04X)%s", name ? name : "?", pads.back().kind ? pads.back().kind : "Xbox layout", SDL_GetGamepadVendor(g), SDL_GetGamepadProduct(g), SDL_GamepadHasSensor(g, SDL_SENSOR_ACCEL) ? ", with motion sensors" : ""); }
     SDL_free(ids);
 }
 static void rumble(Pad& p, uint64_t now) { // SDL's runs out by itself; one that goes on is asked for again
@@ -48,8 +49,8 @@ static void pads_main() {
 void ds4_start() { static std::once_flag o; std::call_once(o, [] { std::thread(pads_main).detach(); for (int i = 0; i < 100; i++) { { std::lock_guard g(lock); if (!pads.empty()) return; } SDL_Delay(5); } }); } // the first look takes a moment; the game asks what is there right away
 static Pad* at(int i, bool ps) { for (auto& p : pads) if ((p.kind != nullptr) == ps && !i--) return &p; return nullptr; }
 static int count(bool ps) { std::lock_guard g(lock); int n = 0; for (auto& p : pads) n += (p.kind != nullptr) == ps; return n; }
-static bool get(int i, bool ps, PadState& s) { std::lock_guard g(lock); const Pad* p = at(i, ps); if (!p) return false; s = p->st; return true; }
+static bool get(int i, bool ps, PadState& s, int threshold) { std::lock_guard g(lock); Pad* p = at(i, ps); if (!p) return false; s = p->st; p->triggers.apply(s, threshold); return true; }
 static void shake(int i, bool ps, uint8_t small, uint8_t large) { std::lock_guard g(lock); if (Pad* p = at(i, ps)) { p->changed |= p->small != small || p->large != large; p->small = small; p->large = large; } }
-int ds4_count() { return count(true); } bool ds4_get(int i, PadState& s) { return get(i, true, s); } void ds4_rumble(int i, uint8_t small, uint8_t large) { shake(i, true, small, large); } const char* ds4_kind(int i) { std::lock_guard g(lock); const Pad* p = at(i, true); return p ? p->kind : nullptr; }
+int ds4_count() { return count(true); } bool ds4_get(int i, PadState& s, int threshold) { return get(i, true, s, threshold); } void ds4_rumble(int i, uint8_t small, uint8_t large) { shake(i, true, small, large); } const char* ds4_kind(int i) { std::lock_guard g(lock); const Pad* p = at(i, true); return p ? p->kind : nullptr; }
 int xpad_kind(int i) { std::lock_guard g(lock); const Pad* p = at(i, false); return p && p->deck ? 3 : 2; } bool steam_deck_pad() { std::lock_guard g(lock); return std::any_of(pads.begin(), pads.end(), [](const Pad& p) { return p.deck && !p.senses; }); }
-int xpad_count() { return count(false); } bool xpad_get(int i, PadState& s) { return get(i, false, s); } void xpad_rumble(int i, uint8_t small, uint8_t large) { shake(i, false, small, large); }
+int xpad_count() { return count(false); } bool xpad_get(int i, PadState& s, int threshold) { return get(i, false, s, threshold); } void xpad_rumble(int i, uint8_t small, uint8_t large) { shake(i, false, small, large); }

@@ -2,6 +2,7 @@
 #include "hle.h"
 #include "port_settings.h"
 #include "services.h"
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -46,4 +47,19 @@ HOOK(0080BD78) { // (player, where to) -> 1: there is one
 HOOK(00329F88) {
     if (logs()) { const u32 f = (u32)ctx.r[4]; const float h = ldf(f + 20) - ldf(f + 24); char t[120]; snprintf(t, 120, "matrices for %X: type %X, shape %.3f", (u32)ctx.lr, ld32(g_mem + f), h ? (ldf(f + 16) - ldf(f + 12)) / h : 0); once(t); }
     orig_00329F88(ctx, base);
+}
+// CO-OP fills the picture (issue 67). The engine's screen layouts are data: records of 72 bytes {name, two sizes for the HUD, +C the players' rectangles {how many, where, room}, +18 the black bars between them}, each rectangle left, top, right,
+// bottom on a page of 1280x720. "VerticalSplit" gives both players 640x560, the first at the top left and the second at the bottom right, and black fills the rest. Here each has his half from top to bottom. The camera's angle from side
+// to side stays and more is seen above and below (in a wide picture as in kz3_aspect.cpp); everything else the engine makes of the rectangles itself.
+namespace rsx { extern std::atomic<bool> halves_now; } // gpu/state.cpp puts each player's HUD into the middle of their half
+HOOK(00811938) { // (renderer, which layout): it is put to use. +216C {.., +C how many layouts, +10 layouts}
+    const u32 r = (u32)ctx.r[3], all = ld32(P(r + 8556)); const s32 which = (s32)ctx.r[4]; bool mine = false;
+    if (all && which >= 0 && which < (s32)ld32(P(all + 12))) {
+        const u32 l = ld32(P(all + 16)) + (u32)which * 72, name = ld32(P(l)); mine = name && !strcmp((const char*)P(name + 16), "VerticalSplit") && ld32(P(l + 12)) == 2;
+        static const bool old = getenv("KZ_SPLIT_OLD") != nullptr; if (mine && !old) {
+            const auto set = [](u32 at, u32 x0, u32 y0, u32 x1, u32 y1) { st32(P(at), x0); st32(P(at + 4), y0); st32(P(at + 8), x1); st32(P(at + 12), y1); };
+            const u32 v = ld32(P(l + 16)), bars = ld32(P(l + 24)), b = ld32(P(l + 28)); set(v, 0, 0, 640, 720); set(v + 16, 640, 0, 1280, 720); for (u32 i = 0; i < bars && i < 8; i++) set(b + i * 16, 639, 0, 641, 720); // one thin line
+        }
+    }
+    if (rsx::halves_now.exchange(mine) != mine) kz_log("picture: %s", mine ? "two players side by side" : "one for all"); orig_00811938(ctx, base);
 }

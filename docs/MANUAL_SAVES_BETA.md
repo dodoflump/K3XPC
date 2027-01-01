@@ -1,9 +1,20 @@
 # Manual saves for solo campaign (Windows beta)
 
-**Launch K3XPC normally.** Manual saves are enabled automatically on the
-supported Windows build (K3XPC 1.2.4, BCUS98234 update 1.14). No launch flags,
-special profile, script or extra software are needed. The feature is limited
-to offline solo campaign. Co-op, split-screen and multiplayer are excluded.
+**K3XPC 1.3.0 · Windows · Offline solo campaign only** (BCUS98234 update 1.14)
+
+Build and launch normally. No extra flags, scripts or special profile are needed.
+The Campaign menu can load a slot before a mission starts. Saving, deleting,
+quick actions and their key bindings are available only in solo campaign.
+Signing in to an online server, starting multiplayer, Botzone or split-screen
+co-op disables the feature and cancels pending requests.
+
+**Native Linux and Steam Deck builds** compile without the manual save hooks,
+menu entries, key bindings, notifications and file handling. The same exclusion
+applies to other non-Windows builds. Normal checkpoints and Continue stay
+available.
+
+This branch targets 1.3.0. The gameplay results below come from earlier Windows
+builds. Repeat the checklist on 1.3.0 before marking the draft ready for review.
 
 ## Quick test
 
@@ -34,7 +45,7 @@ a mission changes. Use a test profile or keep a backup of your progress.
 | Quick Save | **F5** replaces the quicksave only. Wait for **Quick save complete** before exiting. |
 | Delete a quicksave | In the pause menu, choose **Manual Saves (Beta) → Delete Save**, select the quicksave and confirm. **Back** cancels. |
 | Quick Load | **F8** loads the quicksave without confirmation. Unsaved progress will be lost. |
-| Change keys | Use **PC Settings → Mouse and Keyboard**. The menu shows the current bindings. If a default key was already in use, check for an unbound action. |
+| Change keys | Pause a solo mission and open **PC Settings → Mouse and Keyboard**. The menu shows the current bindings. If a default key was already in use, check for an unbound action. |
 
 The files live under `manual_saves/` as
 `campaign-1.kzs` through `campaign-5.kzs` and `quicksave.kzs`.
@@ -102,7 +113,14 @@ does not establish where a file came from.
 - Cancel a quicksave deletion and check that Quick Load still works. Then
   confirm deletion and check that Quick Load reports no quicksave, numbered
   saves still load and Quick Save can create a new quicksave.
-- Check that co-op, movies and restricted states prevent manual saves.
+- Check that movies, scripted sequences and death block saves. During a
+  cross-mission load, verify the intended save opens after the loading screen.
+- Enter Botzone, split-screen co-op and online multiplayer. Check that the
+  save menu and key bindings are absent. F5 and F8 must leave all slot files
+  unchanged and produce no messages or loading screen. Return to offline solo
+  play and verify that no earlier request runs.
+- On native Linux, verify normal campaign checkpoints and the absence of
+  manual save controls. No manual save directory should be created.
 - For unexpected behavior, include the section, difficulty, action and
   relevant `manual saves:` lines from `userdata/k3xpc.log` on a normal launch.
   Copy those lines before the next launch.

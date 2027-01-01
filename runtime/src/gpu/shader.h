@@ -71,6 +71,7 @@ struct FpOptions {
     // Round each write to a half register to fp16. The packed bits go through an integer XOR with a uniform that is always zero,
     // because NVIDIA's compiler turns both unpackHalf2x16(packHalf2x16(x)) and a conversion to a real fp16 type and back into plain x.
     bool exact_half = true;
+    u8 soft = 0; u16 sun_m[4] = {}, sun_taps[12] = {}, lamp = 0;        // SHADOW QUALITY SOFT on a program that draws a light with a shadow (pipeline.cpp, sun_programs): the matrix, the offsets of its samples, and of a lamp where the scale of the depth stands
     bool depth32 = false;                                               // the depth (TK_MSD, TK_DEPTH) is a 32-bit float
     bool real_half = false;                                             // round through a real fp16 type (vk.real_half)
     bool operator==(const FpOptions&) const = default;

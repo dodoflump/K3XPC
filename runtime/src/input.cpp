@@ -1,10 +1,12 @@
 // cellPad on PS4 controllers (ds4.cpp, with real motion sensors) and XInput pads. PS4 controllers take the first ports.
 // Keyboard and mouse do not pass through here, except that menus take keys as buttons (kbm.cpp). Port 0 always exists, so the game never asks for a controller.
 #include "stick_zone.h"
+#include "gyro.h"
 #include "hle.h"
 #include "port_settings.h"
 #include "kbm.h"
 #include "kbm_state.h"
+#include "net.h"
 #include "pad.h"
 #include "pad_map.h"
 #include "sysutil.h"
@@ -22,6 +24,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <string>
+#include <thread>
 #include <vector>
 #pragma comment(lib, "xinput9_1_0.lib")
 
@@ -30,18 +33,34 @@ static std::atomic<u32> pad_setting[7];
 static constexpr u32 PAD_UNINIT = 0x80121103, PAD_PARAM = 0x80121104, PAD_NODEV = 0x80121107;
 
 #ifdef _WIN32
+// XInput exposes a user index, not a controller ID. Forget a user's held
+// triggers on disconnect, whether spotted by enumeration or by a data read.
+static struct XInputSlot {
+    std::mutex lock;
+    PadTriggerGate triggers;
+    u64 next = 0;
+    bool poll(int user, XINPUT_STATE& state, u64 now) {
+        if (now < next) return false;
+        if (XInputGetState(user, &state) == ERROR_SUCCESS) return true;
+        triggers = {};
+        next = now + 1000;
+        return false;
+    }
+} xinput_slots[4];
 // port -> XInput user index, or -1. Absent users are re-checked once a second, because asking about them is slow.
 static int xinput_at(int n) {
-    static std::atomic<u64> next[4]; static std::atomic<bool> here[4]; u64 now = GetTickCount64();
+    const u64 now = GetTickCount64();
     for (int i = 0; i < 4; i++) {
-        if (!here[i] && now < next[i]) continue;
-        XINPUT_STATE s; here[i] = XInputGetState(i, &s) == ERROR_SUCCESS; if (!here[i]) { next[i] = now + 1000; continue; }
+        auto& slot = xinput_slots[i]; std::lock_guard guard(slot.lock);
+        XINPUT_STATE s; if (!slot.poll(i, s, now)) continue;
         if (!n--) return i;
     }
     return -1;
 }
-static bool xinput_read(int user, PadState& p) {
-    XINPUT_STATE s; if (XInputGetState(user, &s) != ERROR_SUCCESS) return false;
+static bool xinput_read(int user, PadState& p, int threshold) {
+    auto& slot = xinput_slots[user]; std::lock_guard guard(slot.lock);
+    XINPUT_STATE s; if (!slot.poll(user, s, GetTickCount64())) return false;
+    p = {}; // cellPadGetInfo2 reuses one PadState across ports, including motion data.
     auto& g = s.Gamepad; auto on = [&](u32 m) { return (g.wButtons & m) != 0; };
     p.d1 = (u8)(on(XINPUT_GAMEPAD_BACK) | on(XINPUT_GAMEPAD_LEFT_THUMB) << 1 | on(XINPUT_GAMEPAD_RIGHT_THUMB) << 2 | on(XINPUT_GAMEPAD_START) << 3 |
         on(XINPUT_GAMEPAD_DPAD_UP) << 4 | on(XINPUT_GAMEPAD_DPAD_RIGHT) << 5 | on(XINPUT_GAMEPAD_DPAD_DOWN) << 6 | on(XINPUT_GAMEPAD_DPAD_LEFT) << 7);
@@ -50,14 +69,16 @@ static bool xinput_read(int user, PadState& p) {
     auto ax = [](SHORT v) { return (u8)((v + 32768) >> 8); };
     p.lx = ax(g.sThumbLX); p.ly = 255 - ax(g.sThumbLY); p.rx = ax(g.sThumbRX); p.ry = 255 - ax(g.sThumbRY);
     p.l2 = g.bLeftTrigger; p.r2 = g.bRightTrigger;
+    slot.triggers.apply(p, threshold);
     // No motion sensors: while both shoulder buttons are held (the grip the game asks for at valves) the left stick turns the pad.
     if ((p.d2 & 12) == 12) pad_tilt(p, g.sThumbLX / 32768.0f);
     return true;
 }
+bool steam_hid_live(); bool xinput_there() { return xinput_at(0) >= 0; } // steam_hid.cpp
 static bool xinput_shake(int u, u8 small_, u8 large) { XINPUT_VIBRATION v{ (WORD)(large * 257), (WORD)(small_ ? 65535 : 0) }; return XInputSetState(u, &v) == ERROR_SUCCESS; }
 #else
 static bool xinput_shake(int i, u8 small_, u8 large) { if (i >= xpad_count()) return false; xpad_rumble(i, small_, large); return true; }
-static int xinput_at(int n) { return n >= 0 && n < xpad_count() ? n : -1; } static bool xinput_read(int i, PadState& p) { return xpad_get(i, p); }
+static int xinput_at(int n) { return n >= 0 && n < xpad_count() ? n : -1; } static bool xinput_read(int i, PadState& p, int threshold) { return xpad_get(i, p, threshold); }
 #endif
 static int dualshocks() { return ds4_count(); }
 // KZ_PAD="12:cross,15.5:down*3": presses on port 0 at the given seconds after start, for unattended runs; "60:quit" asks the game to quit. Real pads are then left alone, unless KZ_PAD_REAL is set too.
@@ -77,14 +98,16 @@ static bool script_read(PadState& p) {
 }
 // KZ_PAD_LIVE=file: the words in this file are held for as long as they stand there ("walk lookr", "start"), so a running game can be steered step by step.
 template <int N> static bool live_read(PadState& p) { // 0 KZ_PAD_LIVE, 1 KZ_PAD_LIVE2: a second controller
-    static const char* path = getenv(N ? "KZ_PAD_LIVE2" : "KZ_PAD_LIVE"); if (!path) return false; static std::mutex m; static u64 next; static PadState now; static float turn; std::lock_guard g(m);
+    static const char* path = getenv(N ? "KZ_PAD_LIVE2" : "KZ_PAD_LIVE"); if (!path) return false; static std::mutex m; static u64 next; static PadState now; static float turn, spin[2], lean; static u8 pulled[2]; static PadTriggerGate gate; std::lock_guard g(m);
     if (u64 t = GetTickCount64(); t >= next) {
-        next = t + 15; char w[256] = ""; if (FILE* f = fopen(path, "rb")) { size_t n = fread(w, 1, 255, f); w[n] = 0; fclose(f); } now = {}; turn = 0; if (static const bool tell = getenv("KZ_PAD_CHECK") != nullptr; tell) if (static std::string was; was != w) { was = w; kz_log("pad words: %s", w); }
+        next = t + 15; char w[256] = ""; if (FILE* f = fopen(path, "rb")) { size_t n = fread(w, 1, 255, f); w[n] = 0; fclose(f); } now = {}; pulled[0] = pulled[1] = 0; turn = spin[0] = spin[1] = lean = 0; if (static const bool tell = getenv("KZ_PAD_CHECK") != nullptr; tell) if (static std::string was; was != w) { was = w; kz_log("pad words: %s", w); }
         static const struct { const char* n; u8 d1, d2, lx, ly, rx, ry; } k[] = { {"select", 1}, {"l3", 2}, {"r3", 4}, {"start", 8}, {"up", 16}, {"right", 32}, {"down", 64}, {"left", 128}, {"l2", 0, 1}, {"r2", 0, 2}, {"l1", 0, 4}, {"r1", 0, 8}, {"triangle", 0, 16}, {"circle", 0, 32}, {"cross", 0, 64}, {"square", 0, 128}, {"l3", 2}, {"r3", 4},
             {"walk", 0, 0, 128, 1}, {"back", 0, 0, 128, 255}, {"stepl", 0, 0, 1, 128}, {"stepr", 0, 0, 255, 128}, {"lookl", 0, 0, 0, 0, 48, 128}, {"lookr", 0, 0, 0, 0, 208, 128}, {"looku", 0, 0, 0, 0, 128, 64}, {"lookd", 0, 0, 0, 0, 128, 192} };
-        for (char* s = strtok(w, " \r\n"); s; s = strtok(nullptr, " \r\n")) { if (!strcmp(s, "quit")) sysutil_request_exit(); if (!strncmp(s, "rx/", 3)) now.rx = (u8)atoi(s + 3); /* tests: the right stick at this value */ if (!strncmp(s, "ry/", 3)) now.ry = (u8)atoi(s + 3); if (!strncmp(s, "lx/", 3)) now.lx = (u8)atoi(s + 3); if (!strncmp(s, "ly/", 3)) now.ly = (u8)atoi(s + 3); if (!strcmp(s, "tiltr")) turn = .5f; if (!strcmp(s, "tiltl")) turn = -.5f; for (auto& b : k) if (!strcmp(s, b.n)) { now.d1 |= b.d1; now.d2 |= b.d2; if (b.lx && b.lx != 128) now.lx = b.lx == 1 ? 0 : b.lx; if (b.ly && b.ly != 128) now.ly = b.ly == 1 ? 0 : b.ly; if (b.rx && b.rx != 128) now.rx = b.rx; if (b.ry && b.ry != 128) now.ry = b.ry; } }
+        for (char* s = strtok(w, " \r\n"); s; s = strtok(nullptr, " \r\n")) { if (!strcmp(s, "quit")) sysutil_request_exit(); if (!strncmp(s, "tl/", 3)) pulled[0] = (u8)atoi(s + 3); if (!strncmp(s, "tr/", 3)) pulled[1] = (u8)atoi(s + 3); /* tests: a trigger pulled so far, 0 to 255, through TRIGGER THRESHOLD as a real one */ if (!strncmp(s, "rx/", 3)) now.rx = (u8)atoi(s + 3); /* tests: the right stick at this value */ if (!strncmp(s, "ry/", 3)) now.ry = (u8)atoi(s + 3); if (!strncmp(s, "lx/", 3)) now.lx = (u8)atoi(s + 3); if (!strncmp(s, "ly/", 3)) now.ly = (u8)atoi(s + 3); if (!strncmp(s, "gx/", 3)) spin[0] = (float)atof(s + 3); if (!strncmp(s, "gy/", 3)) spin[1] = (float)atof(s + 3); /* the controller itself turned right and up about its own axes, degrees a second */ if (!strncmp(s, "lean/", 5)) lean = (float)atof(s + 5) / 57.29578f; /* held with its right side so many degrees down */ if (!strcmp(s, "tiltr")) turn = .5f; if (!strcmp(s, "tiltl")) turn = -.5f; for (auto& b : k) if (!strcmp(s, b.n)) { now.d1 |= b.d1; now.d2 |= b.d2; if (b.lx && b.lx != 128) now.lx = b.lx == 1 ? 0 : b.lx; if (b.ly && b.ly != 128) now.ly = b.ly == 1 ? 0 : b.ly; if (b.rx && b.rx != 128) now.rx = b.rx; if (b.ry && b.ry != 128) now.ry = b.ry; } }
     }
-    if (turn) pad_tilt(p, turn); p.d1 |= now.d1; p.d2 |= now.d2; if (now.lx != 128) p.lx = now.lx; if (now.ly != 128) p.ly = now.ly; if (now.rx != 128) p.rx = now.rx; if (now.ry != 128) p.ry = now.ry; if (now.d2 & 1) p.l2 = 255; if (now.d2 & 2) p.r2 = 255; return true;
+    static std::atomic<float> gyro_test[3]; gyro_test[0] = spin[0]; gyro_test[1] = spin[1]; gyro_test[2] = lean; // at the pace of a real one, 250 times a second, not of the game's questions
+    if (gfx_get(GFX_GYRO)) { static const bool runs = [] { std::thread([] { GyroSense* const s = gyro_new(); for (;; Sleep(4)) { LARGE_INTEGER t, hz; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&hz); const float l = gyro_test[2], w[3] = { gyro_test[1], -gyro_test[0], 0 }, a[3] = { -sinf(l), cosf(l), 0 }; gyro_add(s, w, a, (double)t.QuadPart / hz.QuadPart); } }).detach(); return true; }(); (void)runs; }
+    if (turn) pad_tilt(p, turn); p.d1 |= now.d1; p.d2 |= now.d2; if (now.lx != 128) p.lx = now.lx; if (now.ly != 128) p.ly = now.ly; if (now.rx != 128) p.rx = now.rx; if (now.ry != 128) p.ry = now.ry; if (now.d2 & 1) p.l2 = 255; if (now.d2 & 2) p.r2 = 255; if (static bool held; pulled[0] || pulled[1] || held) { PadState q; q.l2 = pulled[0]; q.r2 = pulled[1]; gate.apply(q, gfx_get(GFX_TRIGGER_THRESHOLD)); held = q.d2 & 3; p.d2 |= q.d2; p.l2 = std::max(p.l2, q.l2); p.r2 = std::max(p.r2, q.r2); } return true;
 }
 // Which kind of controller did something last: 1 a PS4 controller, 2 an XInput one (an Xbox controller), 3 a Steam Deck's own controls. The prompts follow it (kbm.cpp). Before any is used: an XInput one when no PS4 controller is there.
 static std::atomic<int> last_kind{ 0 };
@@ -95,7 +118,7 @@ static bool doing(int slot, const PadState& p) {
 }
 bool pad_xbox_prompts();
 #ifdef _WIN32
-static int xinput_kind(int) { return 2; }
+static int xinput_kind(int) { return steam_hid_live() ? 3 : 2; } // a Steam Controller, which Steam passes on as an Xbox one, has the Deck's buttons
 #else
 int xpad_kind(int i); static int xinput_kind(int i) { return xpad_kind(i); } // linux/src/pads.cpp
 #endif
@@ -105,9 +128,35 @@ bool pad_xbox_prompts() {
     if (int k = last_kind) return k >= 2; static std::atomic<u64> next; static std::atomic<bool> x; if (u64 t = GetTickCount64(); t >= next) { next = t + 1000; x = dualshocks() == 0 && xinput_at(0) >= 0; } return x;
 }
 static void zones(PadState& p) { stick_zone(p.lx, p.ly, gfx_get(GFX_ZONE_LEFT)); stick_zone(p.rx, p.ry, gfx_get(GFX_ZONE_RIGHT)); } // LEFT and RIGHT STICK DEADZONE, for every kind of controller: all are read through here
+#if KZ_GAME == 3
+static_assert(!PadTriggerGate::down(38, 15, false) && PadTriggerGate::down(39, 15, false));
+static_assert(PadTriggerGate::down(29, 15, true) && !PadTriggerGate::down(28, 15, true));
+static_assert(!PadTriggerGate::down(29, 15, false) && !PadTriggerGate::down(0, 8, true));
+static_assert(PadTriggerGate::down(21, 8, false) && PadTriggerGate::down(16, 8, true) && !PadTriggerGate::down(15, 8, true));
+static_assert(PadTriggerGate::down(153, 60, false) && !PadTriggerGate::down(140, 60, true));
+static_assert([] {
+    PadTriggerGate first{}, second{};
+    PadState p{};
+    p.l2 = 39; p.d2 = 0x80; first.apply(p, 15);
+    p.l2 = p.r2 = 32; second.apply(p, 15);
+    if (p.d2 != 0x80 || p.l2 || p.r2) return false; // no inherited presses
+    p.l2 = p.r2 = 32; first.apply(p, 15);
+    if (p.d2 != 0x81 || p.l2 != 32 || p.r2) return false; // only left still held
+    first = {}; first.apply(p, 15);
+    return p.d2 == 0x80 && !p.l2; // new connection in the same slot
+}());
+#endif
 static bool port_read2(int port, PadState& p, bool* used = nullptr) {
-    int n = dualshocks(); if (port < n) { const bool r = ds4_get(port, p); if (r) zones(p); if (r && doing(port, p)) { last_kind = 1; if (used) *used = true; } return r; }
-    int u = xinput_at(port - n); const bool r = u >= 0 && xinput_read(u, p); if (r) zones(p); if (r && doing(port, p)) { last_kind = xinput_kind(u); if (used) *used = true; } return r;
+    const int n = dualshocks(); const bool ps = port < n;
+    const int u = ps ? port : xinput_at(port - n);
+#if KZ_GAME == 3
+    const int threshold = std::clamp(gfx_get(GFX_TRIGGER_THRESHOLD), 8, 60);
+#else
+    constexpr int threshold = 0;
+#endif
+    const bool r = ps ? ds4_get(u, p, threshold) : u >= 0 && xinput_read(u, p, threshold);
+    if (r) { zones(p); if (doing(port, p)) { last_kind = ps ? 1 : xinput_kind(u); if (used) *used = true; } }
+    return r;
 }
 bool pad_host_state(PadState& p) { // every controller now, for a menu of the port while the game stands still
     p = {}; if (getenv("KZ_PAD") || getenv("KZ_PAD_LIVE")) { script_read(p); live_read<0>(p); zones(p); if (!getenv("KZ_PAD_REAL")) return true; }
@@ -164,12 +213,26 @@ HLE(cellPadPeriphGetInfo) { // the same, then peripheral class type[7] and profi
     if (!pad_on) RET(PAD_UNINIT); const u32 o = A32(0); memset(P(o + 124), 0, 56); cellPadGetInfo2(ctx, base);
 }
 HLE(cellPadSetPortSetting) { if (!pad_on) RET(PAD_UNINIT); if (A32(0) > 6) RET(PAD_PARAM); pad_setting[A32(0)] = A32(1); RET(OK); }
+#if KZ_GAME == 3
+// Online the game removes a player whose controller is still for 200 seconds ("due to inactivity"), and keyboard and mouse do not pass through a controller: whoever plays with them was out after three minutes. So while they
+// are in use the left stick is seen pushed for a moment now and then. Nobody walks by it: walking keys replace the stick, and without them kz3_input.cpp takes it away again (4DD428).
+static std::atomic<u64> life_at{ 0 };
+bool pad_life_shown() { const u64 a = life_at; return a && GetTickCount64() - a < 300; }
+static void show_life(PadState& p) {
+    if (!net_online() || !kbm_active() || kbm_idle() > 10000 || !kz3_in_game() || kz3_split()) return; const u64 t = GetTickCount64(); u64 a = life_at; if (!a || t - a > 10000) life_at = a = t; if (t - a < 130) p.ly = 0;
+}
+#endif
+bool osk_shown(); // sysutil.cpp
 #if KZ_GAME == 3 && defined(_WIN32)
 bool manual_restore_cover();
 #endif
 HLE(cellPadGetData) { // (port, {s32 length, u16 button[64]}*)
     if (!pad_on) RET(PAD_UNINIT); u32 port = A32(0), o = A32(1); if (port > 6 || !o) RET(PAD_PARAM);
     PadState s; if (!port_read((int)port, s)) { st32(P(o), 0); RET(PAD_NODEV); }
+    if (osk_shown()) s = {};
+#if KZ_GAME == 3
+    if (!port) show_life(s);
+#endif
 #if KZ_GAME == 3 && defined(_WIN32)
     // Keep START available for pause/cancel while the checkpoint is hidden.
     if (manual_restore_cover()) {

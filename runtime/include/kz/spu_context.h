@@ -51,6 +51,8 @@ struct alignas(64) SpuContext {
     uint32_t* sleep_on;            // 16 addresses of lines that SPUs sleep on (runtime)
     uint32_t tag_mask, tag_update, tag_requested; // channels 22 and 23
     uint32_t busy;                 // lists are stalled or commands wait behind them: no short cuts
+    bool (*probes)(uint8_t* ls, const __m128i* r); // the search for the nearest light probes by hand (Killzone 3's wws15, runtime: probe_search.cpp); false: not done; nullptr: none
+    struct SpuBeside* beside;      // more threads for this program (Killzone 3's geometry, spu_halves.h); nullptr: none
 #ifdef KZ_SPU_CLOCK
     uint64_t clk[4], clks[4];      // tests: cycles and number of reads, writes, atomic commands, other calls into the runtime
 #endif
@@ -64,6 +66,13 @@ struct alignas(64) SpuContext {
 #define KZ_SPU_CC
 #endif
 typedef uint32_t (KZ_SPU_CC* SpuFn)(SpuContext& c, uint8_t* ls, uint32_t pc);
+// A second thread for a program, and through `next` a third one. RUNTIME (beside.cpp): a context, a thread object and a local store of its own; start: `work` begins there, with what the caller has put into c and ls;
+// wait: until all that were started have come back.
+struct SpuBeside {
+    SpuContext* c; uint8_t* ls; void (*start)(SpuBeside&, SpuFn work); void (*wait)(SpuBeside&);
+    uint32_t share, items;         // how much of the work goes there, of 1024 parts: the runtime sees to it that all take the same time; items: for the log
+    SpuBeside* next;
+};
 
 struct SpuProgram {
     const char* name;              // elf00.., wws00.., policy0.., spursjob
@@ -122,7 +131,7 @@ constexpr uint32_t kSpuDpMxcsr = 0x1f80 | 0x0040;                  // masked, ne
 inline void spu_context_init(SpuContext& c, uint8_t* ls, void* user) {
     for (auto& v : c.r) v = _mm_setzero_si128();
     c.ls = ls; c.program = nullptr; c.bias = 0; c.depth = c.nesting = 0; c.resume_pc = c.stop_pc = 0;
-    c.mem = nullptr; c.sleep_on = nullptr; c.tag_mask = c.tag_update = c.tag_requested = c.busy = 0;
+    c.mem = nullptr; c.sleep_on = nullptr; c.tag_mask = c.tag_update = c.tag_requested = c.busy = 0; c.beside = nullptr; c.probes = nullptr;
     c.int_enabled = 0; c.int_pending = 0; c.srr0 = 0; c.dp_csr = kSpuDpMxcsr; c.fpscr = _mm_setzero_si128(); c.mfc = {}; c.user = user;
 }
 
