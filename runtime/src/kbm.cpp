@@ -1,8 +1,10 @@
 #include "pad_map.h"
+#include "steam_pad.h"
 #include "kbm_state.h"
 #include "gcm.h"
 #include "hands.h"
 #include "hle.h"
+#include "net.h"
 #include "pad.h"
 #include "port_settings.h"
 #include "trophy.h"
@@ -90,7 +92,7 @@ static void mouse_event(int dx, int dy) { if (!dx && !dy) return; if (static con
     if (kbm_time >= pad_time) kbm_time = t_now; else { static u64 began; static int far_; if (t_now - began > 300) { began = t_now; far_ = 0; } if ((far_ += abs(dx) + abs(dy)) > 40) kbm_time = t_now; } // while a controller is in use, a table that shakes is not a hand on the mouse
     if (!view) return; // the hand is on a menu's pointer: the view must not make up for it afterwards (issue 43). No tick runs while the game is paused, so the first one after it got all of it at once
     static Turning t; const auto [round, straight] = t.add(dx, dy, t_now); circled += (s64)std::lround(round * 1000); sided += (s64)straight; }
-bool kbm_active() { return kbm_time >= pad_time; }
+bool kbm_active() { return kbm_time >= pad_time; } unsigned long long kbm_idle() { return now_ms() - kbm_time; }
 void kbm_pad_used() { pad_time = now_ms(); }
 
 // Real-time cut scenes: kz3_cutscene.cpp knows when one plays.
@@ -122,23 +124,24 @@ float kbm_slider_width(int s) { return 190.f + s; }
 static std::mutex controls_lock;
 static std::filesystem::path controls_file() { return fs_user_root() / "controls.txt"; }
 static void controls_save() {
-    std::lock_guard g(controls_lock); auto f = controls_file(), t = f; t += ".tmp"; { std::ofstream o(t, std::ios::trunc); o << "sensitivity " << mouse_speed << "\naim_scaled_sensitivity " << aim_speed << "\nvehicle_sensitivity " << vehicle_speed << "\nvehicle_vertical " << vehicle_up << "\ninvert " << invert_y << "\naim_assist " << aim_assist << "\naim_toggle " << toggle_aim << "\nsprint_toggle " << toggle_sprint << "\ncrouch_toggle " << toggle_crouch << "\n"; for (int a = 0; a < A_COUNT; a++) o << kbm_actions[a].id << " " << key_id(bound[a]) << "\n"; if (!o.flush()) { kz_log("controls: cannot write %s", t.string().c_str()); return; } }
+    std::lock_guard g(controls_lock); auto f = controls_file(), t = f; t += ".tmp"; { std::ofstream o(t, std::ios::trunc); o << "sensitivity " << mouse_speed << "\naim_scaled_sensitivity " << aim_speed << "\nvehicle_sensitivity " << vehicle_speed << "\nvehicle_vertical " << vehicle_up << "\ninvert_x " << invert_x << "\ninvert " << invert_y << "\naim_assist " << aim_assist << "\naim_toggle " << toggle_aim << "\nsprint_toggle " << toggle_sprint << "\ncrouch_toggle " << toggle_crouch << "\n"; for (int a = 0; a < A_COUNT; a++) o << kbm_actions[a].id << " " << key_id(bound[a]) << "\n"; if (!o.flush()) { kz_log("controls: cannot write %s", t.string().c_str()); return; } }
     std::error_code ec; std::filesystem::rename(t, f, ec); if (ec) kz_log("controls: cannot replace %s", f.string().c_str());
 }
 static const struct Slide { const char* label; std::atomic<float>& value; float least, most, step; } slides[SLIDE_COUNT] = { { "MOUSE SENSITIVITY", mouse_speed, .1f, 41, .1f }, { "AIM SENSITIVITY", aim_speed, 10, 200, 1 }, { "VEHICLE SENSITIVITY", vehicle_speed, .1f, 41, .1f }, { "VEHICLE VERTICAL", vehicle_up, 10, 200, 1 } };
 static bool slide_set(int s, float v) { auto& d = slides[s]; if (!(v > 0)) return false; v = std::min(std::max(std::round(v / d.step) * d.step, d.least), d.most); if (std::fabs(v - d.value) < d.step / 2) return false; d.value = v; return true; }
-static void controls_default() { sliders_moved = now_ms(); mouse_speed = 10; aim_speed = 100; vehicle_speed = 10; vehicle_up = 70; invert_y = aim_assist = toggle_aim = false; toggle_sprint = toggle_crouch = true; /* as the user wants a first start, 28 December 2026 */ for (int a = 0; a < A_COUNT; a++) bound[a] = kbm_actions[a].key; bindings_version++; }
+static void controls_default() { sliders_moved = now_ms(); mouse_speed = 10; aim_speed = 100; vehicle_speed = 10; vehicle_up = 70; invert_x = invert_y = aim_assist = toggle_aim = false; toggle_sprint = toggle_crouch = true; /* as the user wants a first start, 28 December 2026 */ for (int a = 0; a < A_COUNT; a++) bound[a] = kbm_actions[a].key; bindings_version++; }
 static void controls_load() {
     controls_default(); std::ifstream f(controls_file()); std::string k, v; while (f >> k >> v) {
-        if (k == "sensitivity") slide_set(SLIDE_MOUSE, (float)atof(v.c_str())); else if (k == "vehicle_sensitivity") slide_set(SLIDE_VEHICLE, (float)atof(v.c_str())); else if (k == "vehicle_vertical") slide_set(SLIDE_VEHICLE_UP, (float)atof(v.c_str())); else if (k == "invert") invert_y = v == "1"; else if (k == "aim_scaled_sensitivity") slide_set(SLIDE_AIM, (float)atof(v.c_str())); else if (k == "aim_sensitivity" || k == "aim_scaled") {} /* up to 1.2.1 aiming did not go with the zoom, or only when asked to: a number chosen then means something else now */ else if (k == "aim_assist") aim_assist = v == "1"; else if (k == "aim_toggle") toggle_aim = v == "1"; else if (k == "sprint_toggle") toggle_sprint = v == "1"; else if (k == "crouch_toggle") toggle_crouch = v == "1";
+        if (k == "sensitivity") slide_set(SLIDE_MOUSE, (float)atof(v.c_str())); else if (k == "vehicle_sensitivity") slide_set(SLIDE_VEHICLE, (float)atof(v.c_str())); else if (k == "vehicle_vertical") slide_set(SLIDE_VEHICLE_UP, (float)atof(v.c_str())); else if (k == "invert") invert_y = v == "1"; else if (k == "invert_x") invert_x = v == "1"; else if (k == "aim_scaled_sensitivity") slide_set(SLIDE_AIM, (float)atof(v.c_str())); else if (k == "aim_sensitivity" || k == "aim_scaled") {} /* up to 1.2.1 aiming did not go with the zoom, or only when asked to: a number chosen then means something else now */ else if (k == "aim_assist") aim_assist = v == "1"; else if (k == "aim_toggle") toggle_aim = v == "1"; else if (k == "sprint_toggle") toggle_sprint = v == "1"; else if (k == "crouch_toggle") toggle_crouch = v == "1";
         else { int a = 0; while (a < A_COUNT && k != kbm_actions[a].id) a++; int key = key_from(v); if (a < A_COUNT && key >= 0) bound[a] = key; else kz_log("controls: \"%s %s\" is ignored", k.c_str(), v.c_str()); } }
     if (!bound[A_PAUSE]) bound[A_PAUSE] = kbm_actions[A_PAUSE].key;
 }
-const char* kbm_row_label(int r) { return r == ROW_INVERT ? "INVERT MOUSE" : r == ROW_ASSIST ? "AIM ASSIST" : r == ROW_AIM ? "AIM" : r == ROW_SPRINT ? "SPRINT" : r == ROW_CROUCH ? "CROUCH" : r == ROW_RESET ? "SET TO DEFAULT" : kbm_actions[r - ROW_ACTIONS].label; }
-std::string kbm_row_value(int r) { if (r == ROW_INVERT) return tr(invert_y ? "ON" : "OFF"); if (r == ROW_ASSIST) return tr(aim_assist ? "ON" : "OFF"); if (r == ROW_AIM) return tr(toggle_aim ? "TOGGLE" : "HOLD"); if (r == ROW_SPRINT) return tr(toggle_sprint ? "TOGGLE" : "HOLD"); if (r == ROW_CROUCH) return tr(toggle_crouch ? "TOGGLE" : "HOLD"); if (r == ROW_RESET) return " "; return waiting == r ? std::string(tr("PRESS A KEY")) : kbm_key_name(bound[r - ROW_ACTIONS]); }
-int kbm_row_on(int r) { const bool on[ROW_ACTIONS] = { invert_y, aim_assist, toggle_aim, toggle_sprint, toggle_crouch }; return r >= 0 && r < ROW_ACTIONS && on[r]; }
+const char* kbm_row_label(int r) { return r == ROW_INVERT_X ? "INVERT MOUSE X" : r == ROW_INVERT ? "INVERT MOUSE Y" : r == ROW_ASSIST ? "AIM ASSIST" : r == ROW_AIM ? "AIM" : r == ROW_SPRINT ? "SPRINT" : r == ROW_CROUCH ? "CROUCH" : r == ROW_RESET ? "SET TO DEFAULT" : kbm_actions[r - ROW_ACTIONS].label; }
+bool aim_assist_now() { return aim_assist && !net_online(); }
+std::string kbm_row_value(int r) { if (r == ROW_INVERT_X) return tr(invert_x ? "ON" : "OFF"); if (r == ROW_INVERT) return tr(invert_y ? "ON" : "OFF"); if (r == ROW_ASSIST) return tr(aim_assist_now() ? "ON" : "OFF"); if (r == ROW_AIM) return tr(toggle_aim ? "TOGGLE" : "HOLD"); if (r == ROW_SPRINT) return tr(toggle_sprint ? "TOGGLE" : "HOLD"); if (r == ROW_CROUCH) return tr(toggle_crouch ? "TOGGLE" : "HOLD"); if (r == ROW_RESET) return " "; return waiting == r ? std::string(tr("PRESS A KEY")) : kbm_key_name(bound[r - ROW_ACTIONS]); }
+int kbm_row_on(int r) { const bool on[ROW_ACTIONS] = { invert_x, invert_y, aim_assist_now(), toggle_aim, toggle_sprint, toggle_crouch }; return r >= 0 && r < ROW_ACTIONS && on[r]; }
 void kbm_row_press(int r) {
-    if (r < 0 || r >= ROW_COUNT) return; if (r == ROW_INVERT) invert_y = !invert_y; else if (r == ROW_ASSIST) aim_assist = !aim_assist; else if (r == ROW_AIM) toggle_aim = !toggle_aim; else if (r == ROW_SPRINT) toggle_sprint = !toggle_sprint; else if (r == ROW_CROUCH) toggle_crouch = !toggle_crouch; else if (r == ROW_RESET) controls_default(); else { waiting = r; rows_changed = true; return; } rows_changed = true; controls_save();
+    if (r < 0 || r >= ROW_COUNT) return; if (r == ROW_INVERT_X) invert_x = !invert_x; else if (r == ROW_INVERT) invert_y = !invert_y; else if (r == ROW_ASSIST) { if (net_online()) return; aim_assist = !aim_assist; } else if (r == ROW_AIM) toggle_aim = !toggle_aim; else if (r == ROW_SPRINT) toggle_sprint = !toggle_sprint; else if (r == ROW_CROUCH) toggle_crouch = !toggle_crouch; else if (r == ROW_RESET) { const bool kept = net_online() && aim_assist; controls_default(); if (kept) aim_assist = true; /* it is off here anyway, and was chosen for the campaign, Co-op and BOTZONE */ } else { waiting = r; rows_changed = true; return; } rows_changed = true; controls_save();
 }
 static void key_chosen(int k) { // Esc keeps what it was, Delete leaves the action without a key. A key does one thing on foot, one in vehicles and one with the jetpack, so another action there loses it.
     const int a = waiting.exchange(-1) - ROW_ACTIONS; rows_changed = true; if (a < 0 || (k == 0x01 && a != A_PAUSE) || k == 0x43 || k == 0x57 || k == 0x15B || k == 0x15C) return; // F9, F11 and the Windows keys are taken
@@ -179,7 +182,7 @@ static void capture(HWND h, bool on) { if (on) { RECT r; GetClientRect(h, &r); M
 static void raw_event(const RAWINPUT& r) {
     if (r.header.dwType == RIM_TYPEMOUSE) {
         auto& q = r.data.mouse; if (!(q.usFlags & MOUSE_MOVE_ABSOLUTE)) mouse_event(q.lLastX, q.lLastY); else { static LONG x, y; static bool known; if (known) mouse_event((q.lLastX - x) / 16, (q.lLastY - y) / 16); x = q.lLastX; y = q.lLastY; known = true; } // absolute: remote desktops and tablets
-        for (int i = 0; i < 5; i++) { if (q.usButtonFlags & (1 << i * 2)) key_event(KEY_MOUSE1 + i, true); if (q.usButtonFlags & (2 << i * 2)) key_event(KEY_MOUSE1 + i, false); }
+        for (int i = 0; i < 5; i++) if (q.usButtonFlags & (3 << i * 2)) { const int b = KEY_MOUSE1 + (i < 2 && GetSystemMetrics(SM_SWAPBUTTON) ? i ^ 1 : i); /* raw input has the buttons as they lie on the mouse; a player who has them swapped in Windows means it here too */ if (q.usButtonFlags & (1 << i * 2)) key_event(b, true); if (q.usButtonFlags & (2 << i * 2)) key_event(b, false); }
         if (q.usButtonFlags & RI_MOUSE_WHEEL) { static int rest; rest += (SHORT)q.usButtonData; for (; rest >= WHEEL_DELTA; rest -= WHEEL_DELTA) key_event(KEY_WHEEL_UP, true); for (; rest <= -WHEEL_DELTA; rest += WHEEL_DELTA) key_event(KEY_WHEEL_DOWN, true); }
     } else if (r.header.dwType == RIM_TYPEKEYBOARD) {
         auto& q = r.data.keyboard; if (q.MakeCode == KEYBOARD_OVERRUN_MAKE_CODE || q.MakeCode > 0xFF || q.VKey == 0xFF || q.Flags & RI_KEY_E1) return; key_event(q.MakeCode | (q.Flags & RI_KEY_E0 ? 0x100 : 0), !(q.Flags & RI_KEY_BREAK)); // VKey FF: half of a longer sequence
@@ -237,7 +240,7 @@ static void script_main() {
 void kz3_physics_init(); // kz3_physics.cpp
 void cheats_init(); // cheats.cpp
 void kbm_init() {
-    kz3_input_init(); kz3_physics_init(); cheats_init(); kz3_cursor_init(); controls_load(); pad_map_load(); 
+    kz3_input_init(); steam_hid_start(); kz3_physics_init(); cheats_init(); kz3_cursor_init(); controls_load(); pad_map_load(); 
 #ifdef _WIN32
     rsx::kz_window_message = on_message;
 #else

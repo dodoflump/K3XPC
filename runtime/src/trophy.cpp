@@ -63,6 +63,7 @@ static std::mutex lock; static bool on; static u32 next_id = 1; struct Ctx { std
 static std::mutex note_lock; static std::deque<TrophyNotice> notes;
 static std::condition_variable note_cv;
 bool trophy_wait_notice(TrophyNotice& o, unsigned ms) { std::unique_lock g(note_lock); if (!note_cv.wait_for(g, std::chrono::milliseconds(ms), [] { return !notes.empty(); })) return false; o = std::move(notes.front()); notes.pop_front(); return true; }
+void trophy_say(TrophyNotice n) { { std::lock_guard g(note_lock); notes.push_back(std::move(n)); if (notes.size() > 100) notes.pop_front(); } note_cv.notify_one(); }
 bool trophy_take_notice(TrophyNotice& o) { std::lock_guard g(note_lock); if (notes.empty()) return false; o = std::move(notes.front()); notes.pop_front(); return true; }
 // Where the sets lie: update 1.14 brings its own (79 trophies with those of the map packs, the disc's has 52), and the console takes that one. The numbers are the same, so progress carries over.
 static std::filesystem::path sets() { std::error_code ec; if (fs_updated()) if (auto u = fs_update_root() / "TROPDIR"; std::filesystem::is_directory(u, ec)) return u; return fs_disc_root() / "PS3_GAME/TROPDIR"; }

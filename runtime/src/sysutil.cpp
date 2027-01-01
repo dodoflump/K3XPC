@@ -4,6 +4,7 @@
 #include "services.h"
 #include "sysutil.h"
 #include "dialogs.h"
+#include "net.h"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -62,6 +63,7 @@ HLE(cellSysutilCheckCallback) {
         { std::lock_guard g(lock); if (queue.empty()) break; p = queue.front(); queue.pop_front(); for (int i = 0; i < 4; i++) { fn[i] = callbacks[i].fn; arg[i] = callbacks[i].arg; } }
         GuestFrame f(ctx, 16); kz_log("system event %llX", p.status); for (int i = 0; i < 4; i++) if (fn[i]) guest_fn(ctx, fn[i], p.status, p.param, (u64)arg[i]);
     }
+    net_callbacks(ctx);
     RET(OK);
 }
 // Music from the console's own menu has no counterpart here: other Windows programs play next to the game whatever it asks for.
@@ -71,6 +73,7 @@ HLE(cellSysutilDisableBgmPlayback) { kz_log("the game does not want system music
 // ---- on-screen keyboard: a native text field. Order seen by the engine: 0x503 finished -> cellOskDialogUnloadAsync -> 0x504 unloaded.
 static std::mutex osk_lock; static bool osk_open, osk_done; static std::u16string osk_text; static u32 osk_result; static size_t osk_limit;
 static std::u16string guest_text(u32 a, size_t max) { std::u16string s; for (size_t i = 0; a && i < max; i++) { u16 c = ld16(P(a + (u32)i * 2)); if (!c) break; s += (char16_t)c; } return s; }
+bool osk_shown() { std::lock_guard g(osk_lock); return osk_open && !osk_done; } // input.cpp: on the console the keyboard takes every button. A game that hears them opens a second one and ends
 HLE(cellOskDialogAddSupportLanguage) { RET(OK); }          // Windows input methods cover every language at all times
 HLE(cellOskDialogSetKeyLayoutOption) { RET(A32(0) & ~3u || !A32(0) ? 0x8002B105 : OK); }
 HLE(cellOskDialogSetDeviceMask) { RET(OK); }               // which controllers drive the console's panel; the native dialog is driven by keyboard and mouse

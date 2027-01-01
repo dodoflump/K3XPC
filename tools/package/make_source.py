@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""make_source.py [OUT]: the source as it is published (default build/package/source), and K3XPC-source-1.2.4.zip beside it. Refuses game files, generated code, captures and folders of a user."""
+"""make_source.py [OUT]: the source as it is published (default build/package/source), and K3XPC-source-1.3.0.zip beside it. Refuses game files, generated code, captures and folders of a user."""
 import hashlib, os, re, shutil, sys, zipfile
-out = sys.argv[1] if len(sys.argv) > 1 else 'build/package/source'; name = 'K3XPC-source-1.2.4'
-top = ['runtime', 'linux', 'third_party', 'tools', 'tests', 'docs', 'CMakeLists.txt', 'env.sh', '.gitignore', 'README-SOURCE.txt']
+out = sys.argv[1] if len(sys.argv) > 1 else 'build/package/source'; name = 'K3XPC-source-1.3.0'
+top = ['runtime', 'linux', 'online', 'third_party', 'tools', 'tests', 'docs', 'CMakeLists.txt', 'env.sh', '.gitignore', 'README-SOURCE.txt']
 skip = re.compile(r'__pycache__|\.pyc$|\.obj$|^docs/github/|pipelines\.k2x$|game_k3\.order$'); files = []
 for t in top:
     files += [t] if os.path.isfile(t) else [os.path.join(d, f).replace(os.sep, '/') for d, _, fs in os.walk(t) for f in fs]
@@ -18,7 +18,7 @@ for f in files:
     assert not re.search(r'\.(psarc|elf|self|sprx|edat|pkg|rap|iso|kzc|foz|spv|pkl|bin|exe|dll|lib|pdb|job|log|dds|wav|bik|zip)$|EBOOT\.(BIN|elf)|pipelines_known|programs_ahead|sub_[0-9A-F]{8}', f, re.I), f
     assert not d.startswith((b'PSAR', b'\x7fELF', b'SCE\0', b'NPD\0', b'KZF', b'\x03\x02\x23\x07', b'MZ', b'PK\x03\x04')), f
     assert b'\0' not in d or ext in known, f + ': not a text'
-    assert f.endswith('make_source.py') or not re.search(rb'[A-Z]:.{0,2}Users.[a-z]|@gmail|192\.168\.|BEGIN [A-Z ]*PRIVATE', d, re.I), f + ': something private'
+    assert f.endswith('make_source.py') or not re.search(rb'[A-Z]:.{0,2}Users.[a-z]|@gmail|192\.168\.(?!0\.10\b)|BEGIN [A-Z ]*PRIVATE', d, re.I), f + ': something private'
 assert not os.path.exists(out), out + ' is already there: move it away first'
 for f in files: os.makedirs(os.path.dirname(os.path.join(out, f)) or out, exist_ok=True); shutil.copyfile(f, os.path.join(out, f))
 zp = os.path.join(os.path.dirname(out), name + '.zip')

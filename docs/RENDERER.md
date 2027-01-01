@@ -114,7 +114,7 @@ between both cost 50 passes and up to 9 ms of GPU time per frame at 2160p. Shadi
 
 ## Speed
 - Images are recycled. The engine writes up to 500 light probes of 8x8 texels per frame at new addresses; creating images for them caused most frames above 20 ms.
-- Batches are submitted every 100 draws (`KZ_PIECE`), also inside a pass, so that the GPU works while the rest of the frame is read. Up to 32 are in flight.
+- Batches are submitted by how busy the card is (100 to 512 draws, docs/SPEED.md; `KZ_PIECE=100`: always so many), also inside a pass, so that the GPU works while the rest of the frame is read. Up to 32 are in flight.
 - Command packets are handed over whole (`backend_methods`); fragment programs copied to new addresses are found by their first instruction; texture units remember what they were set to as long as no page has changed hands.
 - A surface whose first or last page is shared with a buffer the engine writes is not loaded again for that: the bytes of those pages are compared (`unchanged`).
 - While it waits for jobs the queue thread stays awake for up to 6 ms if there are 12 or more logical processors.
@@ -348,6 +348,14 @@ G-buffer's programs discard pixels (alpha test, KIL) and so lose the early depth
 - Checked on an RTX 3080 only: rsx_tests 591 checks, 0 failed, plain, with KZ_D32, with the fix, and with fault and fix (9 fail with the fault alone); 4 recordings, 92 pictures: same with the fix, 15 spoiled by the fault, same again with both;
   0 validation errors; levels 3-2, 4-2, 6-2, 9-2 run with fault and fix. Frame rate old against new: 720p 238 and 239, 4K 183 and 183 fps. Cost where it is on: within the variation of the replay (1080p +1 %, 4K +0.6 %).
 - **Not tried on an AMD card.**
+
+## Soft shadows (SHADOW QUALITY 4096 SOFT, 1 January 2027)
+Issue 65, as in K2XPC, the sun and the lamps from the start: sharp where a shadow begins, softer with the distance from what throws it. OFF unless chosen; every other step draws the same picture to the byte (280 pictures).
+- The programs: 38 of the archive read the unit `g_ShadowMap`, 10 rows for the sun and 25 for lamps in `sun_programs` (pipeline.cpp), found by `build/soft5.py`, which follows each program's arithmetic back to its constants. Each fits exactly one row; the archive was asked, not only what tests had drawn (29).
+- Killzone 3's programs hold one sum of samples, Killzone 2's two (one for each of the console's two samples), so it costs about half as much for the sun. `soft_shadow` (shader_fp.cpp) works the sum out as a whole: 8 looks for what stands before the light, then 12 samples; the sun's radius on the ground is at most 5 cm, a lamp's between 0.8 of the console's blur and the whole of it (or 5 cm where that is more).
+- What is different from K2XPC: the console's blur is taken from all offsets together (the first is not the widest here); under lamps the 12 samples are always taken (skipping them where nothing was found made dots on cloth); and **up to 30 cm from the eye the blur is held at the console's** and its pattern not turned: the player's weapon is drawn into a small part of the depth, so the whole of it reads the map at nearly one place and jumped from light to dark.
+- Cost, RTX 3080, passes into the light buffer: sun +0.1 to 0.3 ms at 2160p; a close-up under many lamps +0.6 to 0.8 ms at 2160p, +0.5 to 0.6 at 1440p. Steam Deck at 800p: 4096 takes the GPU about 8 ms a frame more than 1024, SOFT another 0.3. 0 validation errors. The key has `KEY_SOFT` in `stipple`, only in memory; `pipelines_for` prepares such pipelines ahead (39 in the test).
+- Looked at: prologue, Evacuation Orders 4, Icy Incursion 2, Stahl Arms 1, Six Months On 4, six recordings. Not on AMD or Intel under Windows. Tools: `build/softsurf.sh`, `build/look/softlook.py`, `build/look/crop.py`, `build/softcost.sh`, `build/softlevels.sh`.
 
 ## Shadow maps of their own size (26 December 2026)
 A shadow map is a square 16-bit depth surface (`shadow_map`, gpu/memory.h). With SHADOW QUALITY it gets its own scale (`shadow_scale`) in place of the picture's; `Targets::factor()` uses that scale for the slope offset. AUTO, or a size equal to the picture's scale, changes nothing (`build/same16.sh`: 184 pictures, 0 differ). The smoke's depth shares the first map's memory (C2980000), so another scale means a second surface there and one copy a frame. Replays with 1024 to 4096 at 360 to 2160 lines and two wide sizes: 0 validation errors.

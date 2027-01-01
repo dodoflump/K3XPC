@@ -98,3 +98,7 @@ D94A2C a job of the sound mixer (kz3_mixer.cpp: none past the end of its ring)
 7BCC48 may this weapon be used yet (cheats.cpp)
 4D5B50 the profile's saving (cheats.cpp)
 E298C the picture is shaken (cheats.cpp)
+7BE0E0 the times of finished sections, summed for the difficulty
+4FD114 a finished section's time
+811938 a screen layout is put to use
+698A98 what turns the soldier beside the stick: gyro aiming

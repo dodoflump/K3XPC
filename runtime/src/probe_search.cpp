@@ -1,12 +1,12 @@
 // The search for the four nearest light probes, by hand. The job wws15 (Gfx.LightProbes) looks them up in a tree for every object it lights, tens of thousands of steps a frame, and the translated code does each step twice: the
 // fourth number of a position is no float but a mark, beyond the host's range when taken as one, so the whole step is worked out again in the exact form (ext_fma), though nothing ever uses that number. In the first section
-// of Icy Incursion that was 22 ms of processor time a frame on a Steam Deck. Called by linux/game/spu_after.h in place of the program's own function at 42d0; docs/STEAMDECK.md.
+// of Icy Incursion that was 22 ms of processor time a frame on a Steam Deck. Called at the start of wws15's function at 42d0 (written there by tools/spurecomp; on Linux by linux/game/spu_after.h), in place of the program's own function at 42d0; docs/STEAMDECK.md.
 // The same steps in the same order with the same rounding (the thread truncates, denormals are zero), so the same four come out. Whatever is unusual (few probes, numbers beyond 2^62) is left to the translated code: false,
 // and nothing written. KZ_PROBES=0: always the translated code; KZ_PROBES=2: the stack is left as that code leaves it, for comparisons of the whole local store (linux/tools/jobrun.cpp).
 //
 // The tree itself, up to 190 KB, is no longer copied into the local store either (it was, for each of the 90 to 155 jobs a frame, and pushed everything else out of the second cache). Once a search has shown where a tree lies in
 // memory, how long it is and what its first and last probe look like, the next load of it is left out, the search reads it where it lies, and only the four probes found, all the job looks at, go into the local store. Whenever another
-// job begins, or the search leaves its work to the translated code, what was left out is copied after all. KZ_PROBES=copy: always copied; =poison: rubbish in its place, so that anything else that read it would show.
+// job begins, or the search leaves its work to the translated code, what was left out is copied after all. (Linux only: with the large third-level cache of a desktop processor it gained nothing, 1 January 2027.) KZ_PROBES=copy: always copied; =poison: rubbish in its place, so that anything else that read it would show.
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>

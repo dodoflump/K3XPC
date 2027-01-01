@@ -1,6 +1,7 @@
 // SDL3's gamepad API reports physical button positions and signed, down-positive stick axes.
 #pragma once
 #include "pad.h"
+#include "sdl_motion.h"
 #include <SDL3/SDL_gamepad.h>
 #include <algorithm>
 #include <cmath>
@@ -8,7 +9,8 @@
 // SDL reports the type at runtime; no VID/PID or supported-device list is embedded here.
 inline constexpr bool sdl_native_owned(SDL_GamepadType type) {
     return type == SDL_GAMEPAD_TYPE_XBOX360 || type == SDL_GAMEPAD_TYPE_XBOXONE ||
-           type == SDL_GAMEPAD_TYPE_PS4 || type == SDL_GAMEPAD_TYPE_PS5;
+           type == SDL_GAMEPAD_TYPE_PS4 || type == SDL_GAMEPAD_TYPE_PS5 ||
+           type == SDL_GAMEPAD_TYPE_STEAM;
 }
 inline constexpr bool sdl_switch_layout(SDL_GamepadType type) {
     return type == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO || type == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR;
@@ -35,8 +37,7 @@ PadState sdl_map_pad(Button b, Axis a) {
 
 // SDL uses m/s^2 and rad/s; PS3 uses 113 units per g and 123 per 90 deg/s.
 inline bool sdl_map_motion(PadState& p, const float acc[3], const float gyro[3]) {
-    for (int i = 0; i < 3; ++i) if (!std::isfinite(acc[i]) || !std::isfinite(gyro[i])) return false;
-    if (std::abs(acc[0]) + std::abs(acc[1]) + std::abs(acc[2]) < 0.001f) return false; // no accelerometer sample yet
+    if (!sdl_motion_valid(acc, gyro)) return false;
     const auto axis = [](float v) { return uint16_t(std::lround(std::clamp(512.0f + v, 0.0f, 1023.0f))); };
     p.sx = axis(-113.0f * acc[0] / 9.80665f); p.sy = axis(-113.0f * acc[1] / 9.80665f); p.sz = axis(-113.0f * acc[2] / 9.80665f);
     p.sg = axis(-123.0f * gyro[1] / 1.57079632679f); p.motion = true; return true;

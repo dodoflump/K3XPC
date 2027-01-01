@@ -8,4 +8,8 @@ SDL 3.5.2 preview (Windows x64 SDL3.dll)
   https://github.com/libsdl-org/SDL/releases/tag/preview-3.5.2
   zlib license: SDL3-LICENSE.txt
 
+Online play, inside K3XPC.exe, from K2XPC-MP by Palamartchuk
+  https://github.com/Palamartchuk/K2XPC-MP
+  MIT License: at the end of this file
+
 K3XPC contains nothing of the game: no data, no code. You need your own copy.

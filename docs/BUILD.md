@@ -21,11 +21,14 @@ SDL downloads at installation or launch. The executable loads the local DLL.
 Replacing it with a compatible newer x64 SDL3 DLL does not require recompiling.
 If it cannot load, XInput and the existing PlayStation backend remain available.
 The Linux/Steam Deck build retains its own upstream SDL backend and dependencies.
-The loaded DLL supplies the gamepad list and type detection. Xbox/XInput and DS4/DS5
-retain their native paths; other mapped gamepads use SDL. Nintendo-layout controllers
-use positional input and Nintendo labels; SDL supplies real motion when both sensors
-are available and PC SETTINGS > CONTROLLER > GYRO is ON; otherwise use the stick.
-Gyro is for the game's motion-control puzzles only, not gyro aiming.
+The loaded DLL supplies the gamepad list and type detection. Xbox/XInput, DS4/DS5
+and Steam Controller retain their native Windows paths. Other mapped gamepads use SDL.
+Nintendo-layout controllers use positional input and Nintendo labels.
+For controllers that expose both motion sensors, PC SETTINGS > CONTROLLER has
+independent GYRO AIMING (off by default) and PUZZLE MOTION (on by default)
+options. The latter retains the earlier patch's `gyro` preference. With puzzle
+motion disabled or unavailable, hold both shoulders and turn the left stick.
+See [controller input](INPUT_KZ3.md) for the 1.3.0 aiming and trigger settings.
 PC SETTINGS > CONTROLLER > BUTTON ICONS defaults to AUTO; Xbox, PlayStation,
 and Nintendo can be selected manually without changing the actual input mapping.
 Keyboard and mouse prompts still appear when the keyboard or mouse is used.

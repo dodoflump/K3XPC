@@ -1,0 +1,9 @@
+# The public servers for online play (MULTIPLAYER): one link on a line of its own for each, the most important first, 16 at most.
+# K3XPC reads this file when somebody who has no server yet opens ONLINE, and offers the first one that answers. An empty list is fine: players then
+# need a link or an invitation from whoever runs a server.
+#
+#   https://github.com/dodoflump/K3XPC#join=ADDRESS/KEY
+#
+# is what a line looks like. A server for Killzone 3 makes the link itself.
+#
+https://github.com/dodoflump/K3XPC#join=kz3.kxpc.online/423fd43227d007c2eb90e390243f390fff316f16927371784c107a0b555851e2:10444

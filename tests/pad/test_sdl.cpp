@@ -50,7 +50,8 @@ int main() {
         buttons[d2[i]] = false;
     }
     check(sdl_native_owned(SDL_GAMEPAD_TYPE_XBOX360) && sdl_native_owned(SDL_GAMEPAD_TYPE_XBOXONE) &&
-          sdl_native_owned(SDL_GAMEPAD_TYPE_PS4) && sdl_native_owned(SDL_GAMEPAD_TYPE_PS5), "native routing");
+          sdl_native_owned(SDL_GAMEPAD_TYPE_PS4) && sdl_native_owned(SDL_GAMEPAD_TYPE_PS5) &&
+          sdl_native_owned(SDL_GAMEPAD_TYPE_STEAM), "native routing");
     check(!sdl_native_owned(SDL_GAMEPAD_TYPE_STANDARD) && !sdl_native_owned(SDL_GAMEPAD_TYPE_UNKNOWN) &&
           !sdl_native_owned(SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO) && !sdl_native_owned(SDL_GAMEPAD_TYPE_PS3), "SDL fallback routing");
     check(sdl_switch_layout(SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO) &&
@@ -62,6 +63,35 @@ int main() {
     const float no_acc[] = {0, 0, 0}, bad_gyro[] = {0, std::numeric_limits<float>::quiet_NaN(), 0};
     check(!sdl_map_motion(p, no_acc, gyro) && !p.motion, "no accelerometer sample");
     check(!sdl_map_motion(p, acc, bad_gyro) && !p.motion, "invalid sensor sample");
+    GyroSense* sense = nullptr;
+    sdl_feed_gyro(sense, no_acc, gyro, 0);
+    sdl_feed_gyro(sense, acc, bad_gyro, 0);
+    check(!sense, "no aim source for uninitialized or invalid sensor data");
+    for (int i = 0; i <= 250; ++i) sdl_feed_gyro(sense, acc, gyro, i / 250.0);
+    double right = 0, up = 0;
+    check(gyro_way(1, right, up) && std::abs(right + 90.) < .01 && std::abs(up) < .01,
+          "one second of positive SDL yaw turns left 90 degrees");
+    const float pitch[] = {1.57079632679f, 0, 0};
+    gyro_world = true;
+    GyroSense* reconnected = nullptr;
+    sdl_feed_gyro(reconnected, acc, pitch, 2.);
+    double start_right, start_up;
+    gyro_way(2., start_right, start_up);
+    for (int i = 1; i <= 10; ++i) sdl_feed_gyro(reconnected, acc, pitch, 2. + i / 250.);
+    gyro_way(2.04, right, up);
+    check(reconnected != sense && std::abs(right - start_right) < .01 && std::abs(up - start_up - 3.6) < .01,
+          "world-space pitch after reconnect keeps the previous turn");
+    gyro_world = false;
+    PadTriggerGate gate;
+    axes[SDL_GAMEPAD_AXIS_LEFT_TRIGGER] = 4500;
+    axes[SDL_GAMEPAD_AXIS_RIGHT_TRIGGER] = 5100;
+    p = read(); gate.apply(p, 15);
+    check((p.d2 & 3) == 2 && p.l2 == 0 && p.r2 > 0, "use game threshold on both SDL triggers");
+    axes[SDL_GAMEPAD_AXIS_RIGHT_TRIGGER] = 4500;
+    p = read(); gate.apply(p, 15);
+    check((p.d2 & 3) == 2, "only previously held SDL trigger remains pressed");
+    p = read(); gate.apply(p, 60);
+    check(!(p.d2 & 3) && !p.l2 && !p.r2, "changing threshold clears held triggers");
     axes[SDL_GAMEPAD_AXIS_LEFTX] = -32768;
     axes[SDL_GAMEPAD_AXIS_LEFTY] = -32768;
     axes[SDL_GAMEPAD_AXIS_RIGHTX] = 32767;

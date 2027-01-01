@@ -3,6 +3,7 @@
 #include "runtime.h"
 #include "game_build.h"
 #include "launcher.h"
+#include "launcher_online.h"
 #include "rsx_backend.h"
 #include "hle.h"
 #include "kbm.h"
@@ -83,6 +84,7 @@ int main(int argc, char** argv) {
     if (argc == 3 && !strcmp(argv[1], "--no-memory")) { // the game that ended for want of memory says so (runtime.cpp, memory_told); before anything touches the logs
         MessageBoxW(nullptr, text_wide(tr("Windows has run out of memory, so the game had to close. Close other programs and start it again.", atoi(argv[2]))).c_str(), L"K3XPC", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST); return 0; }
 #endif
+    launcher_args(argc, argv);
 #ifdef K3XPC_GUI
     // K3XPC.exe is a windowed program: started from Explorer it has nowhere to print, so its log goes to <install>/userdata/k3xpc.log.
     // Given somewhere (a redirected file, or the pipe of the launcher's own --prepare-shaders), it keeps it; --build-game from a
@@ -153,12 +155,13 @@ int main(int argc, char** argv) {
     if (const char* e = kz_game_attach(module.c_str())) { fprintf(stderr, "%s: %ls\n", e, module.c_str()); return 1; }
     u32 code = ld32(g_mem + (u32)entry);
     if (code < kz_text_begin || code >= kz_text_end || !kz_func_table[(code - kz_text_begin) / 4]) { fprintf(stderr, "this EBOOT does not match the recompiled code\n"); return 1; }
+    fs_init(eboot_path.c_str(), user_path.c_str()); // before anybody asks for an import: with that online play starts, and it reads the player's folder
     u32 named = 0, done = 0;
     for (u32 i = 0; i < kz_import_count; i++) if (const char* n = import_name(kz_imports[i].nid)) { named++; done += import_lookup(n) != nullptr; }
     memory_log();
     kz_log("loaded: entry %08X, %u functions, %u imports (%u named, %u implemented)", code, kz_func_count, kz_import_count, named, done);
 
-    fs_init(eboot_path.c_str(), user_path.c_str()); port_settings_load(); port_menu_init(); kbm_init(); movie_pause_start();
+    port_settings_load(); port_menu_init(); kbm_init(); movie_pause_start();
 
     // process arguments, laid out on the main stack
     GuestThread* t = thread_new((u32)entry, 0, 1001, 0x100000, "main", false);
@@ -177,7 +180,11 @@ int main(int argc, char** argv) {
     // SDL HIDAPI creates its Windows device-notification window on this thread.
     // Keep dispatching device changes while the guest thread runs, without busy polling.
     const HANDLE game_thread = t->handle;
-    while (MsgWaitForMultipleObjectsEx(1, &game_thread, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_OBJECT_0 + 1) {
+    for (;;) {
+        const DWORD wait = MsgWaitForMultipleObjectsEx(1, &game_thread, sdl_pad_poll_gyro(), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (wait == WAIT_TIMEOUT) continue;
+        if (wait == WAIT_FAILED) { WaitForSingleObject(game_thread, INFINITE); break; }
+        if (wait != WAIT_OBJECT_0 + 1) break;
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             TranslateMessage(&msg); DispatchMessageW(&msg);

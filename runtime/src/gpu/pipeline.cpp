@@ -58,11 +58,58 @@ static void cmp_make(FProg& p) { // for same_program: the last 32 bytes may over
     for (u32 at = 0; at < n; at += 32) { const u32 a = std::min(at, n - 32); p.cmp.insert(p.cmp.end(), &p.code[a], &p.code[a] + 32); p.cmp.insert(p.cmp.end(), &mask[a], &mask[a] + 32); }
 }
 u64 fprog_hash(const u8* code, const FpInfo& i, bool wide) { std::vector<u8> c(code, code + i.size); for (u16 q : i.consts) memset(&c[q * 16], 0, 16); return hash_bytes(c.data(), c.size()) ^ (u64)wide << 63; }
+// SHADOW QUALITY SOFT (shader_fp.cpp, soft_shadow). The programs that draw the sun or a lamp with a shadow, all of the game's (found in the archive by build/soft5.py: 38 programs that read the unit g_ShadowMap; four pairs have the same places): how long each is, at which quads
+// stand its matrix from the eye to the map (the last one is what is added: depth and w of a lamp) and the offsets of its samples, each from those before it. A lamp's map has a perspective and holds the way from the lamp evenly: the last number is where the scale and the start of that stand.
+struct SunProgram { u16 size, m[4], taps[12], depth = 0; };
+static const SunProgram sun_programs[] = {
+    { 1584, { 25, 23, 21, 27 }, { 29, 32, 35, 51, 63, 76 } },
+    { 1744, { 23, 21, 19, 25 }, { 27, 29, 31, 40, 51, 56, 61, 70 } },
+    { 1888, { 25, 23, 21, 35 }, { 37, 44, 46, 51, 61, 98 } },
+    { 1888, { 26, 24, 22, 29 }, { 31, 33, 39, 49, 86, 94 } },
+    { 2016, { 23, 21, 19, 25 }, { 27, 30, 36, 50, 55, 60, 69, 78 } },
+    { 2064, { 23, 21, 19, 25 }, { 27, 30, 39, 44, 49, 54, 59, 64, 69, 74, 79, 82 } },
+    { 2096, { 26, 20, 18, 28 }, { 34, 41, 43, 59, 62, 103 } },
+    { 2160, { 22, 20, 18, 24 }, { 26, 29, 33, 44, 54, 59, 71, 80 } },
+    { 2288, { 22, 20, 18, 24 }, { 26, 29, 31, 47, 55, 82, 100, 123 } },
+    { 2608, { 21, 19, 17, 23 }, { 25, 29, 31, 45, 50, 55, 60, 65, 70, 79, 84, 89 } },
+    // lamps
+    { 1392, { 23, 21, 16, 27 }, { 41, 65, 69, 73 }, 39 },
+    { 1504, { 20, 18, 16, 26 }, { 36, 65, 69, 73, 77, 81 }, 33 },
+    { 1504, { 23, 21, 19, 30 }, { 44, 49, 57, 67 }, 42 },
+    { 1632, { 25, 23, 19, 29 }, { 47, 66, 70, 74, 78, 82, 86, 90 }, 45 },
+    { 1648, { 44, 42, 40, 48 }, { 70, 88 }, 56 },
+    { 1664, { 29, 20, 18, 33 }, { 60, 64, 68, 71 }, 52 },
+    { 1664, { 42, 40, 38, 46 }, { 62, 82 }, 60 },
+    { 1776, { 23, 21, 19, 36 }, { 41, 59, 63, 67, 78, 81 }, 39 },
+    { 1824, { 24, 22, 19, 28 }, { 35, 59, 69, 74 }, 30 },
+    { 1824, { 45, 43, 41, 49 }, { 54, 62, 75, 80 }, 52 },
+    { 1904, { 23, 21, 19, 36 }, { 41, 59, 63, 67, 71, 75, 86, 89 }, 39 },
+    { 1968, { 23, 21, 19, 27 }, { 32, 35, 45, 50, 55, 60 }, 30 },
+    { 2016, { 23, 21, 19, 29 }, { 34, 42, 49, 54, 59, 64, 69, 80 }, 32 },
+    { 2032, { 23, 21, 19, 36 }, { 41, 59, 63, 67, 71, 75, 79, 83, 94, 97 }, 39 },
+    { 2032, { 23, 21, 19, 28 }, { 33, 36, 39, 44, 53, 77 }, 31 },
+    { 2128, { 24, 22, 19, 28 }, { 33, 37, 45, 50, 55, 60, 65, 77 }, 31 },
+    { 2128, { 59, 57, 55, 63 }, { 68, 93, 98, 103, 108, 117 }, 66 },
+    { 2160, { 25, 23, 19, 29 }, { 34, 37, 40, 47, 57, 62, 67, 82 }, 32 },
+    { 2272, { 29, 27, 25, 33 }, { 38, 51, 56, 61, 66, 76, 91, 124 }, 36 },
+    { 2272, { 67, 65, 63, 71 }, { 76, 81, 93, 102, 107, 114 }, 74 },
+    { 2304, { 25, 23, 21, 29 }, { 37, 45, 57, 62, 67, 72, 77, 82, 87, 129 }, 35 },
+    { 2320, { 25, 23, 19, 29 }, { 34, 38, 48, 53, 56, 62, 67, 72, 77, 92 }, 32 },
+    { 2432, { 23, 21, 19, 45 }, { 50, 57, 64, 69, 74, 79, 84, 89, 103, 108, 119, 129 }, 48 },
+    { 2464, { 25, 23, 21, 29 }, { 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90 }, 31 },
+    { 2480, { 63, 61, 59, 68 }, { 75, 81, 85, 99, 104, 109, 121, 127 }, 73 },
+};
+static const SunProgram* sun_program(const FpInfo& i, const std::vector<u16>& buffered) {
+    for (auto& s : sun_programs) if (i.size == s.size) { auto has = [&](u16 q) { return !q || std::binary_search(buffered.begin(), buffered.end(), q); }; if (std::all_of(s.m, s.m + 4, has) && std::all_of(s.taps, s.taps + 12, has) && has(s.depth)) return &s; } return nullptr;
+}
+static constexpr u8 KEY_SOFT = 2;                                        // in PipeKey::stipple, only ever in memory: the lists on the disk have the plain form
+static void soft_options(FpOptions& fo, const PipeKey& k, const FpInfo& i, const std::vector<u16>& buffered) {
+    fo.stipple = k.stipple & 1; if (k.stipple & KEY_SOFT) if (const SunProgram* s = sun_program(i, buffered)) { fo.soft = 1; memcpy(fo.sun_m, s->m, sizeof fo.sun_m); memcpy(fo.sun_taps, s->taps, sizeof fo.sun_taps); fo.lamp = s->depth; } }
 static FProg* fprog_add(const u8* code, FpInfo info, std::vector<u16> buffered, bool wide, bool known, u64 structure) {
     std::vector<u8> c(code, code + info.size); for (u16 q : buffered) memset(&c[q * 16], 0, 16);
     u64 h = hash_bytes(c.data(), c.size()) ^ (u64)wide << 63;
     for (auto [a, b] = fmap.equal_range(structure); a != b; ++a) if (a->second->hash == h && a->second->buffered == buffered) return a->second;
-    std::lock_guard g(prog_mutex); fprogs.push_back({ (u32)fprogs.size(), h, std::move(c), std::move(info), std::move(buffered), wide, known }); cmp_make(fprogs.back());
+    std::lock_guard g(prog_mutex); fprogs.push_back({ (u32)fprogs.size(), h, std::move(c), std::move(info), std::move(buffered), wide, known }); fprogs.back().shadow = sun_program(fprogs.back().info, fprogs.back().buffered); cmp_make(fprogs.back());
     return fmap.emplace(structure, &fprogs.back())->second;
 }
 static bool same_program(const FProg& p, const u8* code) { // equal outside the buffered quads
@@ -215,7 +262,7 @@ struct Stages { // the parts that engine and helper pipelines share
 static std::array<std::vector<u32>, 2> translate(const PipeKey& k) { // throws Unhandled
     VProg* v = vprog_by_id(k.vprog); FProg* p = fprog_by_id(k.fprog);
     VpOptions vo; memcpy(vo.attr, k.attr, sizeof k.attr); vo.reads = k.reads; vo.points = k.points;
-    FpOptions fo; fo.real_half = vk.real_half; fo.depth32 = vk.depth24 == VK_FORMAT_D32_SFLOAT_S8_UINT; fo.control = k.control; memcpy(fo.tex, k.tex, 16); fo.alpha_func = k.alpha_func; fo.srgb = k.srgb; fo.stipple = k.stipple; fo.point_sprite = k.sprite; fo.centroid = k.centroid; fo.samples = k.samples; fo.expand = k.expand; fo.outputs = 0; for (int i = 0; i < 4; i++) if (k.color[i]) fo.outputs |= 1 << i;
+    FpOptions fo; fo.real_half = vk.real_half; fo.depth32 = vk.depth24 == VK_FORMAT_D32_SFLOAT_S8_UINT; fo.control = k.control; memcpy(fo.tex, k.tex, 16); fo.alpha_func = k.alpha_func; fo.srgb = k.srgb; soft_options(fo, k, p->info, p->buffered); fo.point_sprite = k.sprite; fo.centroid = k.centroid; fo.samples = k.samples; fo.expand = k.expand; fo.outputs = 0; for (int i = 0; i < 4; i++) if (k.color[i]) fo.outputs |= 1 << i;
     return { vp_translate(v->code.data(), v->info, vo), fp_translate(p->code.data(), p->info, p->buffered, fo) };
 }
 static void key_forget(const PipeKey& k);
@@ -295,7 +342,7 @@ static VkPipeline lib_build(const Lib& l) { // throws Unhandled
     case LIB_VERTEX: { VpOptions vo; memcpy(vo.attr, k.attr, sizeof k.attr); vo.reads = k.reads; vo.points = k.points; stage(vp_translate(l.src.code, *l.src.vi, vo), VK_SHADER_STAGE_VERTEX_BIT);
         s.vp.viewportCount = s.vp.scissorCount = 1; s.rs.lineWidth = 1; s.rs.depthClampEnable = k.depth_clamp; s.rs.polygonMode = (VkPolygonMode)k.polygon; s.rs.depthBiasEnable = VK_TRUE; ci.pViewportState = &s.vp; ci.pRasterizationState = &s.rs;
         dy = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_LINE_WIDTH, VK_DYNAMIC_STATE_CULL_MODE_EXT, VK_DYNAMIC_STATE_FRONT_FACE_EXT }; break; }
-    case LIB_FRAGMENT: { FpOptions fo; fo.real_half = vk.real_half; fo.depth32 = vk.depth24 == VK_FORMAT_D32_SFLOAT_S8_UINT; fo.control = k.control; memcpy(fo.tex, k.tex, 16); fo.alpha_func = k.alpha_func; fo.srgb = k.srgb; fo.stipple = k.stipple; fo.point_sprite = k.sprite; fo.centroid = k.centroid; fo.samples = k.samples; fo.expand = k.expand; fo.outputs = 0; for (int i = 0; i < 4; i++) if (k.color[i]) fo.outputs |= 1 << i;
+    case LIB_FRAGMENT: { FpOptions fo; fo.real_half = vk.real_half; fo.depth32 = vk.depth24 == VK_FORMAT_D32_SFLOAT_S8_UINT; fo.control = k.control; memcpy(fo.tex, k.tex, 16); fo.alpha_func = k.alpha_func; fo.srgb = k.srgb; soft_options(fo, k, *l.src.fi, *l.src.buffered); fo.point_sprite = k.sprite; fo.centroid = k.centroid; fo.samples = k.samples; fo.expand = k.expand; fo.outputs = 0; for (int i = 0; i < 4; i++) if (k.color[i]) fo.outputs |= 1 << i;
         stage(fp_translate(l.src.code, *l.src.fi, *l.src.buffered, fo), VK_SHADER_STAGE_FRAGMENT_BIT); if (t.samples > 2 && k.samples & SAMPLES_MORE) { s.ms.sampleShadingEnable = VK_TRUE; s.ms.minSampleShading = .5f; } ci.pMultisampleState = &s.ms; ci.pDepthStencilState = &s.ds;
         dy = { VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK, VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_STENCIL_REFERENCE, VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE_EXT, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE_EXT, VK_DYNAMIC_STATE_DEPTH_COMPARE_OP_EXT, VK_DYNAMIC_STATE_DEPTH_BOUNDS_TEST_ENABLE_EXT, VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE_EXT, VK_DYNAMIC_STATE_STENCIL_OP_EXT }; if (vk.feat.depthBounds) dy.push_back(VK_DYNAMIC_STATE_DEPTH_BOUNDS); break; }
     case LIB_INPUT: { static const VkPrimitiveTopology cls[] = { VK_PRIMITIVE_TOPOLOGY_POINT_LIST, VK_PRIMITIVE_TOPOLOGY_LINE_LIST, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST }; s.ia.topology = cls[k.topology_class]; ci.pVertexInputState = &s.vi; ci.pInputAssemblyState = &s.ia; dy = { VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY_EXT }; break; }
@@ -365,10 +412,13 @@ static Pipeline* enqueue(const PipeKey& k, bool now) {
 static constexpr u32 RECORD_OLD = 0x314B505A, RECORD = 0x324B505A;         // the old one has no checksum
 static u32 checksum(const u8* p, size_t n) { u32 h = 0x811C9DC5; for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 0x01000193; return h; }
 // The list on disk knows the engine's two samples only, whatever MSAA the player uses: the rest follows from that (sampled).
+void key_soft(PipeKey& k) { k.stipple |= KEY_SOFT; }
 static PipeKey plain(PipeKey k) {
+    k.stipple &= ~KEY_SOFT;
     if (k.samples & SAMPLES_RAISED) { k.sample_mask = (u16)((k.sample_mask & raised_mask(1, k.samples & SAMPLES_COUNT) ? 1 : 0) | (k.sample_mask & raised_mask(2, k.samples & SAMPLES_COUNT) ? 2 : 0)); k.samples = 2; } k.samples &= SAMPLES_COUNT;
     for (u8& t : k.tex) if ((t & 7) == TK_QUINCUNX) t &= ~(TK_BOX | TK_SAMPLES); return k; }
-static PipeKey raised(PipeKey k, u32 n, u32 resolve) { // the same draw with other MSAA
+static PipeKey raised(PipeKey k, u32 n, u32 resolve, bool soft) { // the same draw with other MSAA, and SHADOW QUALITY SOFT
+    if (soft && fprogs[k.fprog].shadow) k.stipple |= KEY_SOFT;
     if (n > 2 && k.samples == 2) { k.samples = (u8)(n | SAMPLES_RAISED); k.sample_mask = raised_mask(k.sample_mask, n); }
     for (u8& t : k.tex) { if (n > 2 && t & (TK_MS | TK_MSD)) k.samples |= SAMPLES_MORE; if ((t & 7) == TK_QUINCUNX && resolve) t |= resolve == 1 ? TK_BOX : TK_BOX | TK_SAMPLES; } return k; }
 // The list is the same for every card: the engine's depth is written as D24S8. Cards without that format (AMD) draw with D32S8, and a pipeline made for the other one is of no use to them:
@@ -393,7 +443,8 @@ static void key_forget(const PipeKey& k) { // any thread
 }
 Pipeline* pipeline_get(const PipeKey& k) {
     static PipeKey last; static Pipeline* lp; if (lp && !memcmp(&last, &k, sizeof k)) return lp;
-    auto it = pipes.find(k); last = k; if (it != pipes.end()) return lp = it->second;
+    struct Front { u64 h = 0; Pipeline* p = nullptr; }; static Front front[4096]; const u64 h = hash_bytes(&k, sizeof k); Front& f = front[h >> 52]; last = k; if (f.p && f.h == h) return lp = f.p; // pipelines are never taken out of the map
+    auto it = pipes.find(k); if (it != pipes.end()) { f.h = h; return lp = f.p = it->second; }
     if (!refused.empty() && refused.count(whole_id(k))) { static u32 n; if (++n <= 12 || n % 10000 == 0) kz_log("gpu: a draw is left out (%u so far): its shaders stopped this graphics driver when they were prepared, vertex program %016llX, fragment program %016llX", n, (unsigned long long)vprog_by_id(k.vprog)->hash, (unsigned long long)fprog_by_id(k.fprog)->hash); return lp = nullptr; }
     lp = enqueue(k, true); { std::lock_guard g(key_mutex); if (const PipeKey p = for_list(k); !on_disk.count(p)) key_write(p); } return lp;
 }
@@ -404,9 +455,9 @@ VkPipeline pipeline_wait(Pipeline* p) { // called by the recorder. VK_NULL_HANDL
     if (j->state.compare_exchange_strong(z, 1)) { wanted_now = true; run(j); wanted_now = false; if (!j->why.empty()) return VK_NULL_HANDLE; } else { Hurry hurry; std::unique_lock g(job_mutex); job_done.wait(g, [&] { return j->state == 2; }); if (!j->why.empty()) { g.unlock(); return fails(); } }
     QueryPerformanceCounter(&e); stat_pipeline_stalls++; stat_pipeline_stall_us += (e.QuadPart - s.QuadPart) * 1000000 / f.QuadPart; return p->p;
 }
-void pipelines_for(u32 n, u32 resolve) {
-    if (n == 2 && !resolve) return; std::vector<PipeKey> l; u32 c = 0; for (auto& [k, p] : pipes) if (const PipeKey q = plain(k); !memcmp(&q, &k, sizeof k)) if (const PipeKey r = raised(k, n, resolve); memcmp(&r, &k, sizeof k) && !pipes.count(r)) l.push_back(r);
-    for (auto& k : l) { enqueue(k, false); c++; } if (c) kz_log("gpu: preparing %u pipelines for the new antialiasing", c);
+void pipelines_for(u32 n, u32 resolve, bool soft) {
+    if (n == 2 && !resolve && !soft) return; std::vector<PipeKey> l; u32 c = 0; for (auto& [k, p] : pipes) if (const PipeKey q = plain(k); !memcmp(&q, &k, sizeof k)) if (const PipeKey r = raised(k, n, resolve, soft); memcmp(&r, &k, sizeof k) && !pipes.count(r)) l.push_back(r);
+    for (auto& k : l) { enqueue(k, false); c++; } if (c) kz_log("gpu: preparing %u pipelines for the antialiasing and shadows chosen", c);
 }
 u32 pipeline_pending() { return pending; }
 VkPipelineCache pipeline_cache() { return cache; }
@@ -511,27 +562,35 @@ VkSampler sampler_get(const SamplerKey& k) {
     if (k.compare) { ci.compareEnable = VK_TRUE; ci.compareOp = (VkCompareOp)(k.compare - 1); }
     VKC(vkCreateSampler(vk.dev, &ci, nullptr, &s)); return s;
 }
+// The driver takes 1 to 2 us to fill a set, and with a light probe of its own nearly every draw of an object needs a new one: the recorder does it, not the queue thread. A set is in no earlier batch that is not done.
+void texture_sets_write(const Batch& b) {
+    if (b.set_writes.empty()) return;
+    // A template: the driver gets one packed list instead of sixteen separate writes. The engine's light probes need several hundred new sets per frame.
+    static const VkDescriptorUpdateTemplate all16 = [] { VkDescriptorUpdateTemplateEntry e{ 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 0, sizeof(VkDescriptorImageInfo) }; VkDescriptorUpdateTemplateEntry es[16]; for (u32 i = 0; i < 16; i++) { es[i] = e; es[i].dstBinding = i; es[i].offset = i * sizeof(VkDescriptorImageInfo); }
+        VkDescriptorUpdateTemplateCreateInfo ci{ VK_STRUCTURE_TYPE_DESCRIPTOR_UPDATE_TEMPLATE_CREATE_INFO }; ci.descriptorUpdateEntryCount = 16; ci.pDescriptorUpdateEntries = es; ci.templateType = VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET; ci.descriptorSetLayout = set_tex;
+        VkDescriptorUpdateTemplate t; VKC(vkCreateDescriptorUpdateTemplate(vk.dev, &ci, nullptr, &t)); return t; }();
+    for (auto& w : b.set_writes) vkUpdateDescriptorSetWithTemplate(vk.dev, w.set, all16, w.images);
+}
 VkDescriptorSet texture_set(const TexBind* t, u32 mask) {
     if (!mask) return VK_NULL_HANDLE;
-    static constexpr u32 PER_POOL = 4096; struct Entry { VkDescriptorSet set; u64 used; };
-    static std::unordered_map<u64, Entry> sets; static std::vector<VkDescriptorSet> spare;
+    // Sets that no draw has used for a while are given out again. To look through all of them for those took 1 ms, about once a second while the view turns. So each new set looks at the oldest few, in the
+    // order they were made; one still in use goes to the end.
+    static const u32 KEPT = [] { const char* e = getenv("KZ_SETS_KEPT"); const int n = e ? atoi(e) : 0; return n > 0 ? (u32)n : 4096u; }(); static constexpr u32 PER_POOL = 512; struct Entry { VkDescriptorSet set; u64 used; }; // (tests: 64)
+    static std::unordered_map<u64, Entry> sets; static std::vector<VkDescriptorSet> spare; static std::deque<u64> made; // made: the sets' keys, oldest first
     u64 raw[49]; u32 n = 0; raw[n++] = mask; for (u32 m = mask; m; m &= m - 1) { u32 i = __builtin_ctz(m); raw[n++] = t[i].uid | (u64)t[i].layout << 32; raw[n++] = (u64)t[i].view; raw[n++] = (u64)t[i].sampler; }
-    u64 k = hash_bytes(raw, n * 8); auto it = sets.find(k); if (it != sets.end()) { it->second.used = cur->id; return it->second.set; }
+    u64 k = hash_bytes(raw, n * 8); struct Front { u64 k = 0; Entry* e = nullptr; }; static Front front[4096]; Front& fr = front[k >> 52]; if (fr.e && fr.k == k) { fr.e->used = cur->id; return fr.e->set; }
+    auto it = sets.find(k); fr.k = k; if (it != sets.end()) { fr.e = &it->second; it->second.used = cur->id; return it->second.set; } fr.e = nullptr;
     if (spare.empty()) { // recycle sets that have not been used for a while before growing
-        if (sets.size() >= PER_POOL) for (auto i = sets.begin(); i != sets.end();) if (i->second.used + 200 < cur->id && i->second.used <= batch_finished()) { spare.push_back(i->second.set); i = sets.erase(i); } else ++i;
+        if (sets.size() >= KEPT) for (u32 n = 0; n < 32 && spare.empty(); n++) { const u64 q = made.front(); made.pop_front(); auto i = sets.find(q); if (i->second.used + 200 < cur->id && i->second.used <= batch_finished()) { if (Front& f = front[q >> 52]; f.k == q) f = {}; spare.push_back(i->second.set); sets.erase(i); } else made.push_back(q); }
         if (spare.empty()) {
             VkDescriptorPoolSize ps{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, PER_POOL * 16 }; VkDescriptorPoolCreateInfo ci{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO }; ci.maxSets = PER_POOL; ci.poolSizeCount = 1; ci.pPoolSizes = &ps; VkDescriptorPool p; VKC(vkCreateDescriptorPool(vk.dev, &ci, nullptr, &p));
             std::vector<VkDescriptorSetLayout> l(PER_POOL, set_tex); spare.resize(PER_POOL); VkDescriptorSetAllocateInfo ai{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO }; ai.descriptorPool = p; ai.descriptorSetCount = PER_POOL; ai.pSetLayouts = l.data(); VKC(vkAllocateDescriptorSets(vk.dev, &ai, spare.data()));
         }
     }
-    // A template: the driver gets one packed list instead of sixteen separate writes. The engine's light probes need several hundred new sets per frame.
-    static const VkDescriptorUpdateTemplate all16 = [] { VkDescriptorUpdateTemplateEntry e{ 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 0, sizeof(VkDescriptorImageInfo) }; VkDescriptorUpdateTemplateEntry es[16]; for (u32 i = 0; i < 16; i++) { es[i] = e; es[i].dstBinding = i; es[i].offset = i * sizeof(VkDescriptorImageInfo); }
-        VkDescriptorUpdateTemplateCreateInfo ci{ VK_STRUCTURE_TYPE_DESCRIPTOR_UPDATE_TEMPLATE_CREATE_INFO }; ci.descriptorUpdateEntryCount = 16; ci.pDescriptorUpdateEntries = es; ci.templateType = VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET; ci.descriptorSetLayout = set_tex;
-        VkDescriptorUpdateTemplate t; VKC(vkCreateDescriptorUpdateTemplate(vk.dev, &ci, nullptr, &t)); return t; }();
-    VkDescriptorSet s = spare.back(); spare.pop_back(); VkDescriptorImageInfo ii[16]; u32 c = 0;
+    VkDescriptorSet s = spare.back(); spare.pop_back(); auto& write = cur->set_writes.emplace_back(); write.set = s; VkDescriptorImageInfo* const ii = write.images; u32 c = 0;
     // Every binding is written, the unused ones with a view this set needs anyway: a recycled set must not keep views that were destroyed since.
     for (u32 any = __builtin_ctz(mask); c < 16; c++) { const TexBind& b = t[mask >> c & 1 ? c : any]; ii[c] = { b.sampler, b.view, b.layout }; }
-    vkUpdateDescriptorSetWithTemplate(vk.dev, s, all16, ii); sets[k] = { s, cur->id }; return s;
+    Entry& e = sets[k]; e = { s, cur->id }; fr.k = k; fr.e = &e; made.push_back(k); return s;
 }
 
 // ---- helper pipelines

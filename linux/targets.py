@@ -19,14 +19,15 @@ LIBS = 'build/linux/ffmpeg/libffh264.so ' + LIBS; EXP = '--export-dynamic-symbol
 main = cc('runtime/src/main.cpp', '-DK3XPC_GUI', 'main_k3xpc'); rest = [o for s, o in OB.items() if not s.endswith('/main.cpp')] + MISS; gpu = [o for s, o in OB.items() if '/gpu/' in s] + [OB['linux/src/' + n] for n in ('winlite.cpp', 'window_thread.cpp', 'canvas.cpp', 'pads.cpp')] + [OB['runtime/src/port_text.cpp']]
 link(OUT + '/K3XPC', [main, B + '/trampolines.o'] + rest, EXP + ' ' + LIBS)
 T = '-Wno-unused-function -Iruntime/src'
-link('build/linux/services_tests', [cc('tests/services/test.cpp', T)] + rest + game, LIBS); link('build/linux/spurs_tests', [cc('tests/spurs/test.cpp', T)] + rest + game, LIBS)
+link('build/linux/services_tests', [cc(f.replace('\\', '/'), T) for f in sorted(glob.glob('tests/services/*.cpp')) if 'test_net' not in f] + rest + game, LIBS); link('build/linux/spurs_tests', [cc('tests/spurs/test.cpp', T)] + rest + game, LIBS)
+link('build/linux/online_tests', [cc(f.replace('\\', '/'), T) for f in sorted(glob.glob('tests/online/test*.cpp'))] + [B + '/trampolines.o'] + rest, EXP + ' ' + LIBS)
 host = cc('tests/rsx/host.cpp', T)
 link('build/linux/rsx_tests', [cc(f'tests/rsx/{n}.cpp', T) for n in ('test', 'programs', 'eval')] + [host] + gpu, LIBS); link('build/linux/post_tests', [cc('tests/post/test.cpp', T), host] + gpu, LIBS); link('build/linux/rsxreplay', [cc('tools/rsxreplay.cpp', T), host] + gpu, LIBS)
 p('build all: phony build/linux/K3XPC build/linux/k3xpc_game.so build/linux/services_tests build/linux/spurs_tests build/linux/rsx_tests build/linux/post_tests build/linux/rsxreplay')
 # ppurecomp, the PowerPC recompiler the player's Deck runs
-link('build/linux/ppurecomp', [cc(f'tools/ppurecomp/{n}.cpp', '-O2') for n in ('main', 'emit', 'regs')] + [cc(f'tools/spurecomp/spu_{n}.cpp', '-O2') for n in ('program', 'analyze', 'flow', 'scalar', 'pairs', 'emit')] + [cc('linux/src/tool_threads.cpp', '-O2')])
+link('build/linux/ppurecomp', [cc(f'tools/ppurecomp/{n}.cpp', '-O2') for n in ('main', 'emit', 'regs')] + [cc(f'tools/spurecomp/spu_{n}.cpp', '-O2') for n in ('program', 'analyze', 'flow', 'scalar', 'pairs', 'waves', 'emit')] + [cc('linux/src/tool_threads.cpp', '-O2')])
 # jobrun: captured SPU jobs again with the code of a game module, for comparisons; what else the module wants from the runtime ends the program
 UN = subprocess.run(['llvm-nm', '-D', '-u', 'build/linux/k3xpc_game.so'], capture_output=True, text=True).stdout.split() if os.path.exists('build/linux/k3xpc_game.so') else []
 once(GEN + '/jobrun_missing.S', '.text\n' + ''.join(f'.weak {n}\n{n}:\n' for n in UN if n.startswith('_Z') and 'spu_' not in n) + ' ud2\n.section .note.GNU-stack,"",@progbits\n')
 p(f'build {B}/jobrun_missing.o: gc {GEN}/jobrun_missing.S\n  gf = --target=x86_64-unknown-linux-gnu')
-link('build/linux/jobrun', [cc('linux/tools/jobrun.cpp', '-O2'), OB['linux/src/huge_text.cpp'], OB['linux/src/probe_search.cpp'], B + '/jobrun_missing.o'], '--export-dynamic')
+link('build/linux/jobrun', [cc('linux/tools/jobrun.cpp', '-O2'), OB['linux/src/huge_text.cpp'], OB['runtime/src/probe_search.cpp'], B + '/jobrun_missing.o'], '--export-dynamic')

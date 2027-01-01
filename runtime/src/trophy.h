@@ -4,6 +4,7 @@
 #include <vector>
 struct TrophyNotice { int id; char grade; std::string name, detail; std::vector<unsigned char> png; }; // grade P, G, S or B; texts in UTF-8
 bool trophy_take_notice(TrophyNotice& out);
+void trophy_say(TrophyNotice n);                                       // something else in the same place, without a picture: grade I an invitation from `name`, N none waits
 bool trophy_wait_notice(TrophyNotice& out, unsigned ms);              // waits for one up to so long
 // For the page TROPHIES (port_menu.cpp) and its icons (gpu/trophies.cpp), any thread. i counts from 0 in the order of the set, as the console's list does
 struct TrophyLine { int id = 0; char grade = 'B'; long long when = 0; std::string name, detail; }; // in the language in use (or lang, port_text.h); when: 0 not completed

@@ -13,7 +13,7 @@ def module(rip):
     i = bisect.bisect_right(starts, rip) - 1
     if i >= 0 and rip < mods[i][0] + mods[i][1]: return mods[i]
     return None
-ours = lambda m: m and os.path.basename(m[2]).lower() in ('kz2.exe', 'k2xpc.exe', 'k2xpc_game.dll')
+ours = lambda m: m and os.path.basename(m[2]).lower() in ('kz2.exe', 'k2xpc.exe', 'k2xpc_game.dll', 'replay.exe')
 want = collections.defaultdict(set)
 for tid, rip in samples:
     m = module(rip)

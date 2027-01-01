@@ -16,7 +16,7 @@ struct Moving { u64 t = gcm_time_ns(), n; Moving(u64 bytes) : n(bytes) {} ~Movin
 
 // Copies into video memory go through its second view (runtime.cpp), and read through it too where they can: memmove has to see that both ends overlap.
 static u8* view(u32 ea, u32 n) { u8* v = video_view(ea, n); return v ? v : guest(ea); }
-static void write_ahead(u32 ea, u32 n) { if (!video_view(ea, n)) return guest_write(ea, n); if (watch_is_gpu_owned(ea, n)) surfaces_flush_pages(ea, n, "write"); watch_write_aside(ea, n); }
+static void write_ahead(u32 ea, u32 n) { if (!video_view(ea, n)) return guest_write(ea, n); copies_done++; if (watch_is_gpu_owned(ea, n)) surfaces_flush_pages(ea, n, "write"); watch_write_aside(ea, n); }
 static void copy_memory() { // NV0039
     const u32* r = regs[1]; auto R = [&](u32 m) { return r[m >> 2]; };
     u32 src = dma_ea(R(0x184), R(0x30C), "transfer source"), dst = dma_ea(R(0x188), R(0x310), "transfer destination"), len = R(0x31C), lines = R(0x320), fmt = R(0x324); s32 sp = (s32)R(0x314), dp = (s32)R(0x318);

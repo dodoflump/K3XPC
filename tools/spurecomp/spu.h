@@ -146,7 +146,7 @@ struct Gen {
     const Program& p; Analysis an; std::vector<Block> B; std::vector<int> block_at; std::vector<std::pair<std::string, int>> unhandled; int unhandled_sum = 0, narrow[2] = {}, const_loads = 0;
     std::set<int> extra; std::map<int, int> manual, redirect; std::map<int, int> special; // special: calls to code that is written when the program runs
     std::map<int, std::vector<int>> funcs; std::vector<int> owner; std::vector<char> enterable; std::map<int, int> fn_ids; std::vector<std::vector<Insn>> with_generated;
-    std::set<int> stored; std::vector<std::pair<s64, s64>> ro; std::set<int> guarded; std::vector<std::pair<int, std::string>> twice; std::vector<int> general;
+    std::set<int> stored; std::vector<std::pair<s64, s64>> ro; std::set<int> guarded; std::vector<std::pair<int, std::string>> twice; std::vector<int> general; bool halved = false;
     RegFlow* flow = nullptr; Demand* demand = nullptr; std::vector<Packed> know; std::vector<Plan> plans; const Const constant;
     std::vector<M> dirty, lv, lvV, pre, keep, reload, wide, mod, skip; std::vector<char> in_skip, lazy; std::vector<std::vector<int>> follow; std::vector<M> left, word;
     explicit Gen(const Program& p); ~Gen();
@@ -166,6 +166,7 @@ private:
 public: bool normal_return(int b) const;
 };
 std::pair<std::vector<std::string>, std::string> loop_of(Gen& g, int f, bool& twice); // spu_pairs.cpp: loops of two rounds at once
+std::vector<std::string> waves_of(Gen& g, int f); // spu_waves.cpp: the same for the listed loops that work in place; empty: none
 
 // ---- registers around calls (spu_flow.cpp)
 struct Val { char k = 0; s32 a = 0, b = 0; bool operator==(const Val& o) const { return k == o.k && a == o.a && b == o.b; } bool operator<(const Val& o) const { return k != o.k ? k < o.k : a != o.a ? a < o.a : b < o.b; } };

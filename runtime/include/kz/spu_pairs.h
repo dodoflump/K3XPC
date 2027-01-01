@@ -21,6 +21,13 @@ SPUOP void st2(uint8_t* ls, uint32_t a, uint32_t b, W v) { // (b == a: the secon
     v = wrev(v); _mm_store_si128((V*)(ls + (a & 0x3fff0)), first(v)); spu_stored(ls, a);
     if (b != a) { _mm_store_si128((V*)(ls + (b & 0x3fff0)), second(v)); spu_stored(ls, b); }
 }
+// Two rounds side by side in memory, and whether all floats of an area are below 2^63 (the first byte of a number: its sign and the upper seven bits of its exponent): spu_waves.cpp. The area does not go round the end of local store.
+SPUOP W near(const uint8_t* ls, uint32_t a) { return _mm256_loadu_si256((const W*)(ls + (a & 0x3fff0))); }
+SPUOP void st_near(uint8_t* ls, uint32_t a, W v) { _mm256_storeu_si256((W*)(ls + (a & 0x3fff0)), wrev(v)); spu_stored(ls, a); spu_stored(ls, a + 16); }
+SPUOP bool modest(const uint8_t* ls, uint32_t a, uint32_t bytes) {
+    W m = _mm256_setzero_si256(); for (uint32_t i = 0; i < bytes; i += 32) m = _mm256_max_epu8(m, _mm256_and_si256(near(ls, a + i), ws32(0x7f)));
+    return _mm256_movemask_epi8(_mm256_cmpgt_epi32(m, ws32(0x5e))) == 0;
+}
 // The bytes of a register or of memory by a constant mask in host order (high bit: zero).
 SPUOP W pick(W a, V m) { return _mm256_shuffle_epi8(a, two(m)); }
 

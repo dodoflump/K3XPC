@@ -4,6 +4,7 @@
 #include "hle.h"
 #include "spu.h"
 #include "spurs.h"
+#include "beside.h"
 #include "cpus.h"
 #include "gcm.h"
 #include "gpu/post.h"
@@ -226,8 +227,9 @@ static u32 job_cap_run(SpuThread& s, Worker& me, const SpuProgram& p, u32 base, 
     kz_log("KZ_JOB_CAP: %s, %u lines, %u gets, %u puts", n.c_str(), h.lines, h.gets, h.puts); if (--job_cap().left == 0) kz_log("KZ_JOB_CAP: done"); return r;
 }
 
+extern "C" bool kz_probe_search(u8* ls, const __m128i* r); // probe_search.cpp
 #ifndef _WIN32
-void probe_store(u8* ls); void probe_job(const char* program); // linux/src/probe_search.cpp: the tree of the light probes need not be copied
+void probe_store(u8* ls); void probe_job(const char* program); // probe_search.cpp: the tree of the light probes need not be copied
 #endif
 // Policy module. Everything outside the running program ends up in policy_ext: kernel calls, jobs, and jobs calling back.
 static u32 policy_ext(SpuThread& s, u32 target) {
@@ -267,7 +269,7 @@ static u32 policy_ext(SpuThread& s, u32 target) {
      probe_job(ran->name);
 #endif
      s.late = chain_is_late(ran->name); const u32 chained = chain_begin(s, *ran, base, ret); chain_check_begin(s, ran->name);
-     u32 r = cap >= 0 ? job_cap_run(s, me, *ran, base, target, ret, cap) : spu_run(c, *ran, base, target, ret); chain_check_end(s); chain_end(chained); s.late = false;
+     u32 r; { const Second second(s, me, KZ_GAME == 3 && cap < 0 && !strcmp(ran->name, "wws18")); r = cap >= 0 ? job_cap_run(s, me, *ran, base, target, ret, cap) : spu_run(c, *ran, base, target, ret); } chain_check_end(s); chain_end(chained); s.late = false;
      static const double sound_slow = [] { const char* e = getenv("KZ_SOUND_SLOW"); return e ? atof(e) - 1 : 0.; }(); // tests: a processor that takes so many times as long for the sound
      if (sound_slow > 0 && me.in->nspus == 1 && sound0) { const u64 end = gcm_time_ns() + (u64)((gcm_time_ns() - sound0) * sound_slow); while (gcm_time_ns() < end) _mm_pause(); }
      if (sound0) { u64 e = 0; QueryThreadCycleTime(GetCurrentThread(), &e); u32 nm; memcpy(&nm, ran->name + strlen(ran->name) - 4, 4); sound_note('J', nm, (u32)(gcm_time_ns() - sound0), me.wid, sound0, e - sound_c0); } if (ab_log) job_ab(ran->name, __rdtsc() - ab0);
@@ -300,6 +302,9 @@ static void run_policy(Worker& me, u32 wid) {
     probe_store(s.ls);
 #endif
     spu_reset(s); kernel_area(s, me, wid); s.name = me.policy->name; s.ext = policy_ext; s.stop = nullptr; s.event = port_event; me.job = nullptr;
+#ifdef _WIN32
+    if (KZ_GAME == 3) s.c.probes = kz_probe_search; // (on Linux linux/game/spu_after.h calls it)
+#endif
     if (jt_on) s.c.mem = nullptr;
     s.c.r[0] = spu_pref(KERNEL_EXIT); s.c.r[3] = spu_pref(0x100); s.c.r[4] = pref64(w.arg);
     spu_run(s.c, *me.policy, LS_POLICY, me.policy->entry, KERNEL_EXIT);

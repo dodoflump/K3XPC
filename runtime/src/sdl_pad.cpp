@@ -43,6 +43,8 @@ struct Device {
     bool sensors_enabled = false;
     uint8_t small_motor = 0, large_motor = 0;
     ULONGLONG next_rumble = 0;
+    PadTriggerGate triggers{};
+    GyroSense* turned = nullptr; // owned by gyro.h, as for a newly connected DS4
 };
 std::mutex mutex;
 Api api;
@@ -132,6 +134,8 @@ void sdl_pad_start() {
     candidate.SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_HIDAPI_PS4, "0", SDL_HINT_OVERRIDE);
     candidate.SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_HIDAPI_PS5, "0", SDL_HINT_OVERRIDE);
     candidate.SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_HIDAPI_XBOX, "0", SDL_HINT_OVERRIDE);
+    // Steam presents the buttons through XInput. steam_hid.cpp reads its motion.
+    candidate.SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_HIDAPI_STEAM, "0", SDL_HINT_OVERRIDE);
     if (!candidate.SDL_Init(SDL_INIT_GAMEPAD)) {
         std::fprintf(stderr, "SDL3 gamepad initialization failed; using native controllers only.\n"); candidate.SDL_Quit(); FreeLibrary(dll); return;
     }
@@ -176,7 +180,36 @@ bool sdl_pad_switch_layout(int index) {
     return size_t(index) < devices.size() && devices[index].switch_layout;
 }
 
-bool sdl_pad_read(int index, PadState& p, bool* switch_layout) {
+static bool sensors(const Device& d, float acc[3], float gyro[3]) {
+    return d.sensors_enabled && api.SDL_GetGamepadSensorData(d.pad, SDL_SENSOR_ACCEL, acc, 3)
+        && api.SDL_GetGamepadSensorData(d.pad, SDL_SENSOR_GYRO, gyro, 3);
+}
+
+// Sample once per timer tick, independently of how often the game asks for
+// buttons, controller counts or rumble. Use the same clock as ds4.cpp.
+unsigned long sdl_pad_poll_gyro() {
+    std::lock_guard lock(mutex);
+    if (!module) return INFINITE;
+    if (!gfx_get(GFX_GYRO) || std::none_of(devices.begin(), devices.end(),
+            [](const Device& d) { return d.sensors_enabled; })) return 100;
+    // Messages can also wake the main loop. Do not count the same instant
+    // repeatedly towards the engine's stillness calibration.
+    static double next_sample = 0;
+    LARGE_INTEGER t, hz;
+    QueryPerformanceCounter(&t); QueryPerformanceFrequency(&hz);
+    const double now = double(t.QuadPart) / hz.QuadPart;
+    if (now < next_sample) return DWORD(std::ceil((next_sample - now) * 1000.));
+    next_sample = now + .004;
+    api.SDL_UpdateGamepads();
+    for (auto& d : devices) {
+        float acc[3], gyro[3];
+        if (api.SDL_GamepadConnected(d.pad) && sensors(d, acc, gyro))
+            sdl_feed_gyro(d.turned, acc, gyro, now);
+    }
+    return 4;
+}
+
+bool sdl_pad_read(int index, PadState& p, bool* switch_layout, int threshold) {
     if (switch_layout) *switch_layout = false;
     if (index < 0) return false;
     std::lock_guard lock(mutex);
@@ -189,9 +222,9 @@ bool sdl_pad_read(int index, PadState& p, bool* switch_layout) {
     const auto b = [&](SDL_GamepadButton button) { return api.SDL_GetGamepadButton(pad, button); };
     const auto a = [&](SDL_GamepadAxis axis) { return int(api.SDL_GetGamepadAxis(pad, axis)); };
     p = sdl_map_pad(b, a);
+    d.triggers.apply(p, threshold);
     float acc[3]{}, gyro[3]{};
-    const bool real_motion = gfx_get(GFX_GYRO) != 0 && d.sensors_enabled && api.SDL_GetGamepadSensorData(pad, SDL_SENSOR_ACCEL, acc, 3) &&
-        api.SDL_GetGamepadSensorData(pad, SDL_SENSOR_GYRO, gyro, 3) && sdl_map_motion(p, acc, gyro);
+    const bool real_motion = gfx_get(GFX_PUZZLE_MOTION) && sensors(d, acc, gyro) && sdl_map_motion(p, acc, gyro);
     if (!real_motion && (p.d2 & 12) == 12) pad_tilt(p, a(SDL_GAMEPAD_AXIS_LEFTX) / 32768.0f);
     return true;
 }
@@ -216,7 +249,7 @@ void sdl_pad_start() {}
 void sdl_pad_shutdown() {}
 int sdl_pad_count(int) { return 0; }
 bool sdl_pad_switch_layout(int) { return false; }
-bool sdl_pad_read(int, PadState&, bool* switch_layout) {
+bool sdl_pad_read(int, PadState&, bool* switch_layout, int) {
     if (switch_layout) *switch_layout = false;
     return false;
 }

@@ -10,6 +10,7 @@ the engine's own code; the addresses are in the comments of each file. "From mem
 | `ac3.*`, `h264.*`, `codecs.cpp` | movie sound, movie pictures; cellAdec, cellVdec |
 | `trophy_store.h`, `trophy.*` | definitions, local progress, notices; sceNpTrophy |
 | `sysutil.*` | system events, on-screen keyboard, libc heaps, cellRtc, brightness, console id |
+| `net.*`, `net_settings.*`, `kz3_http.*`, `kz3_online.cpp`, `kz3_people.cpp` | online play, off unless the launcher's ONLINE page or `KZ_NET` switches it on (ONLINE.md) |
 | `offline.cpp` | network, PSN, browser, microphone, voice chat, keyboard, mouse |
 | `fiber.cpp` | host stacks for the engine's own cooperative threads |
 | `dialogs.*` | native text field and "choose a save to delete" |
@@ -52,7 +53,7 @@ Pop-up and icons of the page: `gpu/trophies.cpp`; the page: `port_menu.cpp` (k3_
 cellSysutilCheckCallback. `video_gamma()` is the brightness setting for the renderer.
 
 ## Offline
-The state is "no cable, not signed in, nothing plugged in". Nothing opens a connection. Choosing the online mode in the main menu leads to the console's
+Without online play (ONLINE.md) the state is "no cable, not signed in, nothing plugged in". Nothing opens a connection. Choosing the online mode in the main menu leads to the console's
 network dialog, which reports "cancelled", and the engine returns to its menu. The PSN, browser and microphone answers behind that point have not been
 reached in a run; their error numbers are from memory except the ones the engine compares with.
 

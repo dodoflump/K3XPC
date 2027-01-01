@@ -66,7 +66,7 @@ files share. kz3_input.cpp: play. kz3_cursor.cpp: the pointer in menus. kz3_prom
 - **Arrows of a row of values** (23 December 2026): the arrow back stands about 11 left of the value. The port took the value's box to be 250 wide at most, so on GRAPHICS (box from 550) and on the game's own pages (BOTZONE: from 410) a click on that arrow
   went forward. Now the place comes from the row's layout (`value_way`; +11C, its last part is the value). At the first value the whole box goes forward, a row of two values changes over wherever it is clicked. `build/seldump.py` lists the rows' layouts.
 - **PC SETTINGS > MOUSE AND KEYBOARD**: main menu and pause menu, one page (it takes the place of COMMON/DEBUGOPTIONS.GUM, which only opens with cheats): three sensitivities with bars that can be dragged,
-  INVERT MOUSE, the three switches, 29 keys (accept, then press the key; Delete: none; Esc: as it was), SET TO DEFAULT. Words come by script in the 20 languages (port_menu.cpp, `k3_keys`).
+  INVERT MOUSE X and INVERT MOUSE Y (until 1.2.4 only INVERT MOUSE, up and down), the three switches, 29 keys (accept, then press the key; Delete: none; Esc: as it was), SET TO DEFAULT. Words come by script in the 20 languages (port_menu.cpp, `k3_keys`).
 - **Pictures**: key caps in the style of Killzone 3's own buttons (black, small corners, thin edge, light at the top, Bahnschrift, which is DIN like the game's). Killzone 3's sheet has no empty part, so the copy the
   renderer shows has 704 rows instead of 512 with the caps below (icons.h `ICON_ROWS`; texture coordinates are scaled in state.cpp). The Xbox buttons are drawn the same way at the places of the game's own.
 - **Title screen**: "Press ENTER to start" with the keyboard, "Press MENU to start" with an Xbox controller (the user's wish, 27 December 2026; START from 22 December until then), the game's own "Press Start" with a PS4 or PS5 one.
@@ -82,7 +82,7 @@ files share. kz3_input.cpp: play. kz3_cursor.cpp: the pointer in menus. kz3_prom
 - **Controllers**: PS4, PS5 and Xbox controllers drive the game through the device layer as in K2XPC, unchanged (input.cpp, ds4.cpp). Seen: the user's PS4
   controller found ("controllers: 1 (1 PS4)"); the game's "Motion Sensor Function" (profile +0xB6) is on by default (read in a running game).
 - **CUSTOM CONTROLS** (26 December 2026; `pad_map.cpp`, file `controller.txt`, OFF on a first start; page CONTROLLER). K2XPC's: a button for each action, AIM / SPRINT / CROUCH hold or toggle, four sensitivities,
-  look inverted in X and Y, sticks swapped, five presets and MODERN, ACTIONS PER BUTTON (ONE, SEVERAL), COPY THE GAME'S CONTROLS. Not taken over, at the user's wish: gyro, stick acceleration, input delay.
+  look inverted in X and Y, sticks swapped, five presets and MODERN, ACTIONS PER BUTTON (ONE, SEVERAL), COPY THE GAME'S CONTROLS. Not taken over, at the user's wish: stick acceleration, input delay. Gyro: below (1 January 2027).
   Everything goes through the engine's own two questions, "which button is action N" (4D40B8) and "which axis" (4DD344), for player 0 and not for the game's own page of layouts, so foot, guns, vehicles, exoskeleton
   and prompts follow by themselves. Look speed and inversion: 4DDA48. A row holds every action that has to stay together: SHOW OBJECTIVES is 75 **and 77** (77, the Move's calibration, starts a clock when it is
   pressed, and 75 opens the page only while that runs: with 75 alone on another button the page never opened). A mounted gun asks for the zoom on foot (2); within 300 ms of its other questions that means 68.
@@ -369,6 +369,14 @@ candidates +0x48 0x619A28, +0x5C 0x6196F8).
 - The engine's motors: AEAD80(pad, small, large), called from EDB.. once a frame while something shakes, sent by 73D.. through cellPadSetActDirect if the controller says it can (capability 10, cellPadPeriphGetInfo). 7C7D30 stops them at a pause.
   A rifle shot: small on, large 255 falling to 0 in seven frames; a grenade's throw: large 73 falling. VIBRATION OFF sends zeros and tells the game it worked.
 - Log: `KZ_PAD_LOG=1`. With `KZ_PAD_REAL=1` the scripted pad words do nothing: fire with the mouse (`mouse1`).
+
+## Gyro aiming, INVERT MOUSE X, swapped mouse buttons (1 January 2027)
+- Issue 66, as in K2XPC: CONTROLLER page with GYRO AIMING (OFF, WHILE AIMING, ALWAYS; OFF on a first start), GYRO TYPE (PLAYER SPACE, WORLD SPACE), GYRO SENSITIVITY (25 to 600 %, 200 at first). In port_settings.txt `gyro_aiming`, `gyro_type`, `gyro_sensitivity`. PS4 and PS5 controllers (ds4.cpp), the Steam Controller (steam_hid.cpp), the Steam Deck and SDL gamepads with an accelerometer and gyroscope (linux/src/pads.cpp and runtime/src/sdl_pad.cpp).
+- SDL sensor readings go through `sdl_motion.h` into the same `GyroSense` as the native drivers. Aim uses degrees/s and g. The separate PS3 sensor values drive valves and charges. PUZZLE MOTION (`gyro`, on by default) controls those interactions independently of aiming. A controller in XInput mode may expose only buttons and axes. Use a mode that exposes both sensors for motion.
+- SDL triggers use 1.3.0's per-device `PadTriggerGate` with TRIGGER THRESHOLD (8–60%, default 15%). The launcher reads raw controls.
+- The movement is added to the view after the game's stick curve and its aiming help: on foot and at mounted guns in `HOOK(00698A98)` (out: radians a second), in the exoskeleton with the mouse's way (kz3_input.cpp). Through sights it is slowed by the zoom like the mouse. Off in split screen.
+- Tested with a scripted controller (`gx/ gy/ lean/` in KZ_PAD_LIVE, `build/gyro.sh`): 20 degrees a second for 2 s at 200 % turn 79 to 80 degrees; each picture's part is even (0.331 to 0.337 degrees at 120 fps); WHILE AIMING does nothing from the hip; stick and gyro add up; exoskeleton both ways. The Linux build on the Deck, scripted too: 79.5 degrees, no drift (the log's `gyro:` figures are sums, not speeds). WORLD SPACE: 79.8 degrees upright, at a slant when the controller leans. After a key or a clear movement of the mouse the gyro waits for a stick or a button (kbm_active). Not tried: real controllers, people's hands.
+- INVERT MOUSE X turns left and right round, on foot and in the exoskeleton. Windows' "switch primary and secondary buttons" is honoured (untested).
 
 ## CO-OP, split screen (27 Dec 2026)
 - Two controllers: as on the PS3, player 1 (left) and 2 (right); the user confirmed it with an Xbox and a PS4 controller. Keyboard and mouse then join player 1.

@@ -3,6 +3,7 @@ generated/
 gamedata/
 reference/
 __pycache__/
+*.k2account
 userdata/
 last_run.log
 ls_dump.bin

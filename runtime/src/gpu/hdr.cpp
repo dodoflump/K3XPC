@@ -31,8 +31,8 @@ HdrScreen hdr_screen() { return { can.load() != 0, white.load(), peak.load() }; 
 // Tests: KZ_HDR=WHITE,PEAK: HDR on, whatever the settings and the screen say
 static const int* fixed() { static int v[2]; static const bool on = [] { const char* e = getenv("KZ_HDR"); return e && sscanf(e, "%d,%d", &v[0], &v[1]) == 2; }(); return on ? v : nullptr; }
 int hdr_white() { if (auto* f = fixed()) return f[0]; const int v = gfx_get(GFX_HDR_WHITE); return v ? v : white ? std::clamp(white.load(), 80, 500) : 203; } // 203: what BT.2408 has for white, and what desktops without a word on it use
-int hdr_peak() { // AUTO: the screen's own, but never more than five times white, which would no longer be the game's picture
-    const int w = hdr_white(); if (auto* f = fixed()) return f[1]; const int v = gfx_get(GFX_HDR_PEAK); return std::max(w, v ? v : std::min(peak ? peak.load() : 1000, w * 5));
+int hdr_peak() { // AUTO: the screen's own, but at most twice white. The picture does not say what shines and what is only white in strong light: at five times white, as it was first, the Helghast's white uniforms of the prologue went to 1000 nits like lamps (issue 76)
+    const int w = hdr_white(); if (auto* f = fixed()) return f[1]; const int v = gfx_get(GFX_HDR_PEAK); return std::max(w, v ? v : std::min(peak ? peak.load() : 1000, w * 2));
 }
 #ifdef _WIN32
 static IDXGIFactory1* factory; // made again when the screens have changed

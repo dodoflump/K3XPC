@@ -33,7 +33,7 @@ Device vk; std::atomic<u32> vk_errors{ 0 }; Batch* cur; Buffer ring, vmem; stati
 VkDescriptorSetLayout set_state, set_tex, set_capture; VkPipelineLayout pipe_layout; VkDescriptorSet state_set; u64 stat_waits, stat_wait_us;
 static VkDebugUtilsMessengerEXT messenger;
 
-static constexpr u32 RING_SIZE = 192u << 20, CRING_SIZE = 32u << 20, CONSTS_OF_DRAW = 40960, VRING_SIZE = 64u << 20, MIRROR_SIZE = 256u << 20, UBO_SLACK = 65536, BATCHES = 32;
+static constexpr u32 RING_SIZE = 224u << 20, CRING_SIZE = 32u << 20, CONSTS_OF_DRAW = 40960, VRING_SIZE = 96u << 20, MIRROR_SIZE = 256u << 20, UBO_SLACK = 65536, BATCHES = 32;
 
 // ---- memory: blocks per memory type, first fit. Images and buffers never share a block (bufferImageGranularity).
 struct MemBlock { VkDeviceMemory m; u32 type; bool image; u8* map; VkDeviceSize size; std::map<VkDeviceSize, VkDeviceSize> free; };
@@ -112,11 +112,19 @@ VkImageView image_view(Image* i, VkImageViewType type, VkFormat fmt, VkImageAspe
 // ---- batches
 static Batch batches[BATCHES]; static u64 next_id = 1, finished = 0; static u64 ring_head, ring_tail, cring_head, cring_tail, vring_head, vring_tail; static Buffer vstage; static bool vring_there; // vring_there: vertices are written where the shaders read them (direct_memory)
 static std::deque<Batch*> work; static std::mutex work_mutex; static std::condition_variable work_cv, sent_cv; static std::thread recorder; static bool quit;
+u32 batch_least = [] { const char* e = getenv("KZ_PIECE"); return e ? (u32)atoi(e) : 160u; }(), batch_most = getenv("KZ_PIECE") ? batch_least : 512u;
+// Each batch costs the card a stop of some 25 us at its seam. So one goes off when the card is about to run out of work, else draws are collected. KZ_PIECE=100: always so many, as before (docs/SPEED.md)
+// On a slow card 512 draws are 3.5 ms of work, and all that waits for something in them comes as much later: frames of 50 ms where a level begins, on a Steam Deck. So a piece holds no more than some 0.6 ms (100 draws on a Deck, which measured best there; 250 to 512 on an RTX 3080), by what a draw cost lately.
+static void piece_measured(u64 ns, size_t draws) {
+    static const bool fixed = getenv("KZ_PIECE") != nullptr; if (fixed || !draws) return; static double time, n; time = time * (63. / 64) + (double)ns; n = n * (63. / 64) + (double)draws;
+    batch_most = (u32)std::clamp(6e5 * n / std::max(time, 1.), 100., 512.); batch_least = std::min(160u, batch_most);
+}
+bool batch_wanted() { if (batch_least == batch_most) return true; batch_poll(); return cur->id - finished <= 3; } // two on their way to the card or in it: a third is made by the time the first is done
 u64 batch_finished() { return finished; }
 bool batch_busy() { return finished + 1 < cur->id; }
 static void batch_open() { // next_id - 1 is the newest batch
     Batch& b = batches[next_id % BATCHES]; if (next_id > BATCHES) batch_wait(next_id - BATCHES);
-    b.shown.wait(false); b.id = next_id++; b.cmds.clear(); b.draws.clear(); b.passes.clear(); b.fns.clear(); b.pre.clear(); b.uploads.clear(); b.regions.clear(); b.chores.clear(); b.chores_taken = b.chores_done = 0; b.pre_waits = false; b.query_count = 0; b.present = {}; b.submitted = false; b.ring_end = ring_head; b.cring_end = cring_head; b.vring_begin = b.vring_end = vring_head; cur = &b;
+    b.shown.wait(false); b.id = next_id++; b.cmds.clear(); b.draws.clear(); b.passes.clear(); b.fns.clear(); b.pre.clear(); b.uploads.clear(); b.regions.clear(); b.set_writes.clear(); b.chores.clear(); b.chores_taken = b.chores_done = 0; b.pre_waits = false; b.query_count = 0; b.present = {}; b.submitted = false; b.ring_end = ring_head; b.cring_end = cring_head; b.vring_begin = b.vring_end = vring_head; cur = &b;
 }
 // ---- copies that are put off
 static u64 settled;                                                    // all chores of the batches up to this one are done
@@ -141,9 +149,10 @@ void chore(const Chore& given) {
     if (read_by.empty()) read_by.resize(1u << 20); const u64 at = (u64)(c.src - g_mem); for (u64 p = at >> 12; p <= (at + c.n - 1) >> 12; p++) read_by[p] = cur->id;
     cur->chores.push_back(c);
 }
-void chores_settle() {
-    for (u64 id = std::max(settled, cur->id > BATCHES ? cur->id - BATCHES : 0) + 1; id < cur->id; id++) { Batch& b = batches[id % BATCHES]; if (b.id == id && !b.submitted.load()) { chores_run(b); chores_wait(b); } }
-    for (auto& c : cur->chores) c.run(c); cur->chores.clear(); settled = cur->id - 1;
+void chores_settle(u64 upto) {
+    if (upto <= settled) return; const u64 end = upto < cur->id ? upto + 1 : cur->id; // not upto + 1 first: "all" is the largest number there is
+    for (u64 id = std::max(settled, cur->id > BATCHES ? cur->id - BATCHES : 0) + 1; id < end; id++) { Batch& b = batches[id % BATCHES]; if (b.id == id && !b.submitted.load()) { chores_run(b); chores_wait(b); } }
+    settled = std::max(settled, end - 1); if (upto < cur->id) return; for (auto& c : cur->chores) c.run(c); cur->chores.clear();
 }
 void chores_before_write(u32 ea, u32 size) { if (read_by.empty() || !size) return; for (u64 p = ea >> 12, e = ((u64)ea + size - 1) >> 12; p <= e; p++) if (read_by[p] > settled) { chores_settle(); return; } }
 void (*batch_closing)();
@@ -182,7 +191,7 @@ static bool may_be_done(const Batch& b) {
 }
 static void retire(Batch& b) {
     if (marks_on) marks_read(b);
-    if (u64 t[2]; vkGetQueryPoolResults(vk.dev, b.times, 0, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) { b.began = t[0]; b.ended = t[1]; u64 ns = (u64)((t[1] - t[0]) * (double)vk.props.limits.timestampPeriod); { static u64 before; const double k = vk.props.limits.timestampPeriod / 1e3; if (before) timeline("gpu gap", (u32)(s32)((double)(s64)(t[0] - before) * k), (u32)b.id); before = t[1]; } stat_gpu_ns += ns; timeline("gpu batch", (u32)(ns / 1000), (u32)b.id);
+    if (u64 t[2]; vkGetQueryPoolResults(vk.dev, b.times, 0, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) { b.began = t[0]; b.ended = t[1]; u64 ns = (u64)((t[1] - t[0]) * (double)vk.props.limits.timestampPeriod); piece_measured(ns, b.draws.size()); { static u64 before; const double k = vk.props.limits.timestampPeriod / 1e3; if (before) timeline("gpu gap", (u32)(s32)((double)(s64)(t[0] - before) * k), (u32)b.id); before = t[1]; } stat_gpu_ns += ns; timeline("gpu batch", (u32)(ns / 1000), (u32)b.id);
 #ifndef _WIN32
         if (b.present.src && calibrate) frame_done(t[1]);
 #endif
@@ -214,14 +223,16 @@ static RingPtr take(Buffer& b, VkDeviceSize cap, u64& head, u64& tail, u32 size,
     head = at + size; return { b.mem.map + at % cap, (u32)(at % cap) };
 }
 void ring_room(u64 bytes, u64 vertex_bytes) {
-    if (bytes > RING_SIZE / 2 || vertex_bytes > VRING_SIZE / 2) kz_fatal(nullptr, "gpu: one operation needs %llu + %llu bytes of upload memory", bytes, vertex_bytes);
-    auto fits = [](u64 head, u64 tail, u64 cap, u64 n) { u64 at = head % cap + n > cap ? (head / cap + 1) * cap : head; return at + n - tail <= cap; }; // counts the part lost by wrapping
-    while (!fits(ring_head, ring_tail, RING_SIZE, bytes) || !fits(vring_head, vring_tail, VRING_SIZE, vertex_bytes) || !fits(cring_head, cring_tail, CRING_SIZE, CONSTS_OF_DRAW)) batch_wait(finished + 1);
+    // A draw may use what was put into a ring for an earlier one, if that is not far back (state.cpp, Put). So as much again behind the oldest batch in work stays as it is.
+    constexpr u64 CAP = RING_SIZE - 2 * INDEX_AGAIN, VCAP = VRING_SIZE - 2 * VERTEX_AGAIN; if (bytes > CAP / 2 || vertex_bytes > VCAP / 2) kz_fatal(nullptr, "gpu: one operation needs %llu + %llu bytes of upload memory", bytes, vertex_bytes);
+    auto fits = [](u64 head, u64 tail, u64 cap, u64 n, u64 most) { u64 at = head % cap + n > cap ? (head / cap + 1) * cap : head; return at + n - tail <= most; }; // counts the part lost by wrapping
+    while (!fits(ring_head, ring_tail, RING_SIZE, bytes, CAP) || !fits(vring_head, vring_tail, VRING_SIZE, vertex_bytes, VCAP) || !fits(cring_head, cring_tail, CRING_SIZE, CONSTS_OF_DRAW, CRING_SIZE)) batch_wait(finished + 1);
     // The sum fits without wrapping or after one wrap, but single pieces may still straddle the end: skip the tail now.
     if (ring_head % RING_SIZE + bytes > RING_SIZE) ring_head = (ring_head / RING_SIZE + 1) * RING_SIZE;
     if (vring_head % VRING_SIZE + vertex_bytes > VRING_SIZE) vring_head = (vring_head / VRING_SIZE + 1) * VRING_SIZE;
 }
 RingPtr ring_alloc(u32 size, u32 align) { return take(ring, RING_SIZE, ring_head, ring_tail, size, align, 0); }
+u64 vring_at() { return vring_head; } u64 ring_at() { return ring_head; }
 RingPtr const_alloc(u32 size) { return take(cring, CRING_SIZE, cring_head, cring_tail, size, (u32)vk.props.limits.minUniformBufferOffsetAlignment, 0); }
 RingPtr vring_alloc(u32 size, u32 phase) { RingPtr r = take(vstage, VRING_SIZE, vring_head, vring_tail, size, 4, phase); if (vring_there) r.p = vmem.mem.map + vmem_ring_base + r.off; r.off += (u32)vmem_ring_base; return r; }
 
@@ -269,13 +280,14 @@ std::atomic<u32> present_height{ 0 }; static VkRenderPass over_rp; static std::v
 static std::atomic<int> window_mode{ 0 }; static std::atomic<bool> swap_again{ false }; static bool present_free; static bool exclusive_ok; static int exclusive_told = -1;
 static PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR surface_caps2;
 // The display driver may never come back from a call (issue 24, an RX 7900 XT: in the second new swapchain after images had stopped coming; it did once the player had left the window). in_driver: since when the shower is in one,
-// 0: it is not. The window's thread looks twice a second; after 1.5 s it minimises the window and brings it back, which takes the screen away from the driver and gives it back, as leaving the game does by hand.
+// 0: it is not. The window's thread looks four times a second; after 1.5 s, or 0.7 when images had just stopped coming, it minimises the window and brings it back, which takes the screen away from the driver and gives it back, as leaving the game does by hand.
+static std::atomic<u64> display_failed_at{ 0 }; // when images last stopped coming: right after that the driver is known to hang (issue 70: for as long as the window is there), so it is given half the time
 static std::atomic<u64> in_driver{ 0 }; static std::atomic<u32> window_away{ 0 }; struct InDriver { InDriver() { in_driver = gcm_time_ns(); } ~InDriver() { in_driver = 0; } };
 #ifdef _WIN32
 HWND window; static constexpr UINT WM_DISPLAY_MODE = WM_APP + 7, WM_PICTURE_SHAPE = WM_APP + 8, WM_AWAY = WM_APP + 9; constexpr UINT_PTR TIMER_LOOK = 71, TIMER_BACK = 72;
 static void away_and_back(HWND h) { if (IsIconic(h)) return; window_away++; ShowWindow(h, SW_MINIMIZE); SetTimer(h, TIMER_BACK, 400, nullptr); }
 static void driver_look(HWND h) {
-    static u64 of, next; static u32 tries; const u64 since = in_driver, now = gcm_time_ns(); if (!since || now - since < 1500000000ull) return; if (of != since) { of = since; next = 0; tries = 0; }
+    static u64 of, next; static u32 tries; const u64 since = in_driver, now = gcm_time_ns(); if (!since || now - since < (now - display_failed_at < 10000000000ull ? 700000000ull : 1500000000ull)) return; if (of != since) { of = since; next = 0; tries = 0; }
     if (now < next || tries >= 5) return; next = now + 4000000000ull; tries++; kz_log("display: the driver has not come back for %.1f s: the window goes away and comes back (%u)", (now - since) / 1e9, tries); away_and_back(h);
 }
 static void set_fullscreen(HWND h, bool on);
@@ -322,7 +334,7 @@ static void window_main(std::atomic<bool>* up) {
     if (!RegisterClassW(&c)) kz_log("window: RegisterClassW failed (%lu)", GetLastError());
     RECT r{ 0, 0, 1280, 720 }; AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
     window = CreateWindowExW(0, L"kz2", L"Killzone 3", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, c.hInstance, nullptr); if (!window) kz_fatal(nullptr, "window: the game window cannot be made (CreateWindowExW, %lu)", GetLastError()); display_window(window); window_shape(window, 720);
-    const char* e = getenv("KZ_FOCUS"); ShowWindow(window, e && *e == '1' ? SW_SHOW : SW_SHOWNOACTIVATE); apply_mode(window, port_settings().display); SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED); SetTimer(window, TIMER_LOOK, 500, nullptr); *up = true; up->notify_all();
+    const char* e = getenv("KZ_FOCUS"); ShowWindow(window, e && *e == '1' ? SW_SHOW : SW_SHOWNOACTIVATE); apply_mode(window, port_settings().display); SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED); SetTimer(window, TIMER_LOOK, 250, nullptr); *up = true; up->notify_all();
     MSG m; while (GetMessageW(&m, nullptr, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }
 }
 void set_window_title(const char* s) { if (window) SetWindowTextA(window, s); }
@@ -537,7 +549,7 @@ static void shower_main() {
                 const VkResult r = asked_n == stuck || display_dead(2) || never ? VK_NOT_READY : vkGetFenceStatus(vk.dev, f.came); if (r == VK_SUCCESS) { one_came = true; in_a_row_told = false; if (in_a_row && gcm_time_ns() - dry_at > 10000000000ull) { dry = 0; in_a_row = 0; kz_log("display: images have come back for 10 s"); if (left_alone.size() > 4) { const InDriver in; for (auto x : left_alone) vkDestroySwapchainKHR(vk.dev, x, nullptr); left_alone.clear(); } } std::lock_guard g(show_lock); asked_images.pop_front(); free_images.push_back(f); continue; } if (r < 0) VKC(r);
                 if (!one_came && gcm_time_ns() - f.asked > 500000000ull) { by_semaphore = failed = true; kz_log("display: this driver does not say when an image is free (no fence for the first one): the GPU waits for it instead"); std::lock_guard g(show_lock); fetch = false; rebuild = true; continue; } // failed: the old swapchain is left alone
                 static bool front_then; if (const u64 for_ = gcm_time_ns() - f.asked; for_ > (in_a_row < 5 ? 1000000000ull : 10000000000ull) && (in_a_row < 10 || front_then != in_front())) { // each leaves the images of one behind: ten, then only when the window comes to the front or leaves it (a screen that is off for hours)
-                    in_a_row++; in_a_row_told = true; front_then = in_front(); static u32 n; const bool front = in_front(); if (front) { careful = true; dry++; } dry_at = gcm_time_ns(); if (++n <= 20 || n % 100 == 0) kz_log("display: it did not give an image back within %.0f s (%u, window %s): a new swapchain%s", for_ / 1e9, n, front ? "in front" : "not in front", front && dry > 1 && dry <= 5 ? ", and the window goes away and comes back" : "");
+                    in_a_row++; in_a_row_told = true; front_then = in_front(); static u32 n; const bool front = in_front(); if (front) { careful = true; dry++; } dry_at = display_failed_at = gcm_time_ns(); if (++n <= 20 || n % 100 == 0) kz_log("display: it did not give an image back within %.0f s (%u, window %s): a new swapchain%s", for_ / 1e9, n, front ? "in front" : "not in front", front && dry > 1 && dry <= 5 ? ", and the window goes away and comes back" : "");
                     if (front && dry > 1 && dry <= 5) window_leave(); failed = true; std::lock_guard g(show_lock); fetch = false; rebuild = true; continue; }
                 nap(); continue; }
             if (!f.came) { VkFenceCreateInfo fi{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO }; VKC(vkCreateFence(vk.dev, &fi, nullptr, &f.came)); } else VKC(vkResetFences(vk.dev, 1, &f.came));
@@ -554,7 +566,7 @@ static void shower_main() {
     }
 }
 static void record(Batch& b) {
-    { Slow t("chores", 0); chores_run(b); chores_wait(b); } auto* parts = new Slow("uploads recorded", (u32)b.uploads.size());
+    texture_sets_write(b); { Slow t("chores", 0); chores_run(b); chores_wait(b); } auto* parts = new Slow("uploads recorded", (u32)b.uploads.size());
     VKC(vkResetCommandPool(vk.dev, b.pool, 0)); VkCommandBufferBeginInfo bi{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO }; bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     VkCommandBuffer cb = b.pre_cb; VKC(vkBeginCommandBuffer(cb, &bi)); if (b.query_count) vkCmdResetQueryPool(cb, b.queries, 0, b.query_count); vkCmdResetQueryPool(cb, b.times, 0, marks_on ? MARKS : 2); b.marks.clear(); vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, b.times, 0);
     // Uploads run beside the pixels of earlier batches. Waiting for those at the start of every batch, 18 times a frame, left the GPU without work for a fifth of its time; what is
