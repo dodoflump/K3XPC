@@ -88,8 +88,8 @@ static std::vector<u8> compose(u32& w, u32& h, int state = 1, float done = 0) { 
 // as the idle tick must not end the passes of a running game. The picture is made again as the bar moves (every half second).
 static Image* loading = nullptr; static int loading_step = -1;
 void flip_hidden() { // queue thread, backend_flip
-    bool manual=false;
 #if KZ_GAME == 3 && defined(_WIN32)
+    bool manual=false;
     // A normal loading frame must not replace the manual cover mid-restore.
     manual=wanted!=1 && manual_restore_cover();
     static bool covered=false;
@@ -97,11 +97,18 @@ void flip_hidden() { // queue thread, backend_flip
         covered=manual;
         kz_log("manual saves: cover %s at %llu ms",manual ? "on":"off",(unsigned long long)GetTickCount64());
     }
-#endif
     if (!manual && wanted != 2) { if (loading) { image_release(loading); loading = nullptr; loading_step = -1; } return; }
     const float done = progress; const int step = manual ? -2 : (int)(done * 36);
+#else
+    if (wanted != 2) { if (loading) { image_release(loading); loading = nullptr; loading_step = -1; } return; }
+    const float done = progress; const int step = (int)(done * 36);
+#endif
     if (!loading || step != loading_step) {
+#if KZ_GAME == 3 && defined(_WIN32)
         if (loading) image_release(loading); loading_step = step; u32 w, h; std::vector<u8> px = compose(w, h, manual ? 3 : 2, done);
+#else
+        if (loading) image_release(loading); loading_step = step; u32 w, h; std::vector<u8> px = compose(w, h, 2, done);
+#endif
         loading = image_create({ VK_FORMAT_B8G8R8A8_UNORM, w, h, 1, 1, 1, 1, false, false, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT });
         ring_room(px.size() + 64, 0); RingPtr r = ring_alloc((u32)px.size(), 16); memcpy(r.p, px.data(), px.size()); VkBufferImageCopy c{}; c.bufferOffset = r.off; c.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }; c.imageExtent = { w, h, 1 };
         pre_upload(loading, &c, 1);

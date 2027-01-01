@@ -1,5 +1,7 @@
 #pragma once
 
+#ifdef _WIN32
+
 // Windows manual saves. V2 stores the live level and section, separate
 // from the engine's per-session scratch file and the old PowerShell capture.
 static constexpr u32 probe_disk_capacity = 0x80000, probe_disk_header = 192;
@@ -460,3 +462,4 @@ static bool probe_disk_init() {
     kz_log("manual saves: disk restore update hooks installed");
     return true;
 }
+#endif // _WIN32

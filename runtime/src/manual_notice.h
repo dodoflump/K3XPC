@@ -1,5 +1,7 @@
 #pragma once
 
+#ifdef _WIN32
+
 // Shared by the campaign script and the renderer. Slots 1..5 are save successes.
 namespace rsx {
 enum ManualNotice : int {
@@ -21,3 +23,4 @@ static_assert(next_manual_notice(QuickLoadQueued, ClearLoadNotice) == NoManualNo
 static_assert(next_manual_notice(QuickSaveComplete, ClearLoadNotice) == QuickSaveComplete);
 void show_manual_notice(int id);
 }
+#endif // _WIN32

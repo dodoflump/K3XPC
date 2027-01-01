@@ -4,9 +4,9 @@
 #include "kbm.h"
 #include <atomic>
 #include <string>
+#if KZ_GAME == 3 && defined(_WIN32)
 // Only expose the beta controls once the game and save hooks have been verified.
 inline std::atomic<bool> manual_probe_installed{false};
-#if KZ_GAME == 3 && defined(_WIN32)
 inline std::atomic<u32> manual_soldier_world{0};
 // One fresh key edge, consumed on the campaign scripting thread.
 inline std::atomic<u64> quick_edge{0};
