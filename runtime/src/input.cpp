@@ -30,18 +30,34 @@ static std::atomic<u32> pad_setting[7];
 static constexpr u32 PAD_UNINIT = 0x80121103, PAD_PARAM = 0x80121104, PAD_NODEV = 0x80121107;
 
 #ifdef _WIN32
+// XInput exposes a user index, not a controller ID. Forget a user's held
+// triggers on disconnect, whether spotted by enumeration or by a data read.
+static struct XInputSlot {
+    std::mutex lock;
+    PadTriggerGate triggers;
+    u64 next = 0;
+    bool poll(int user, XINPUT_STATE& state, u64 now) {
+        if (now < next) return false;
+        if (XInputGetState(user, &state) == ERROR_SUCCESS) return true;
+        triggers = {};
+        next = now + 1000;
+        return false;
+    }
+} xinput_slots[4];
 // port -> XInput user index, or -1. Absent users are re-checked once a second, because asking about them is slow.
 static int xinput_at(int n) {
-    static std::atomic<u64> next[4]; static std::atomic<bool> here[4]; u64 now = GetTickCount64();
+    const u64 now = GetTickCount64();
     for (int i = 0; i < 4; i++) {
-        if (!here[i] && now < next[i]) continue;
-        XINPUT_STATE s; here[i] = XInputGetState(i, &s) == ERROR_SUCCESS; if (!here[i]) { next[i] = now + 1000; continue; }
+        auto& slot = xinput_slots[i]; std::lock_guard guard(slot.lock);
+        XINPUT_STATE s; if (!slot.poll(i, s, now)) continue;
         if (!n--) return i;
     }
     return -1;
 }
-static bool xinput_read(int user, PadState& p) {
-    XINPUT_STATE s; if (XInputGetState(user, &s) != ERROR_SUCCESS) return false;
+static bool xinput_read(int user, PadState& p, int threshold) {
+    auto& slot = xinput_slots[user]; std::lock_guard guard(slot.lock);
+    XINPUT_STATE s; if (!slot.poll(user, s, GetTickCount64())) return false;
+    p = {}; // cellPadGetInfo2 reuses one PadState across ports, including motion data.
     auto& g = s.Gamepad; auto on = [&](u32 m) { return (g.wButtons & m) != 0; };
     p.d1 = (u8)(on(XINPUT_GAMEPAD_BACK) | on(XINPUT_GAMEPAD_LEFT_THUMB) << 1 | on(XINPUT_GAMEPAD_RIGHT_THUMB) << 2 | on(XINPUT_GAMEPAD_START) << 3 |
         on(XINPUT_GAMEPAD_DPAD_UP) << 4 | on(XINPUT_GAMEPAD_DPAD_RIGHT) << 5 | on(XINPUT_GAMEPAD_DPAD_DOWN) << 6 | on(XINPUT_GAMEPAD_DPAD_LEFT) << 7);
@@ -50,6 +66,7 @@ static bool xinput_read(int user, PadState& p) {
     auto ax = [](SHORT v) { return (u8)((v + 32768) >> 8); };
     p.lx = ax(g.sThumbLX); p.ly = 255 - ax(g.sThumbLY); p.rx = ax(g.sThumbRX); p.ry = 255 - ax(g.sThumbRY);
     p.l2 = g.bLeftTrigger; p.r2 = g.bRightTrigger;
+    slot.triggers.apply(p, threshold);
     // No motion sensors: while both shoulder buttons are held (the grip the game asks for at valves) the left stick turns the pad.
     if ((p.d2 & 12) == 12) pad_tilt(p, g.sThumbLX / 32768.0f);
     return true;
@@ -57,7 +74,7 @@ static bool xinput_read(int user, PadState& p) {
 static bool xinput_shake(int u, u8 small_, u8 large) { XINPUT_VIBRATION v{ (WORD)(large * 257), (WORD)(small_ ? 65535 : 0) }; return XInputSetState(u, &v) == ERROR_SUCCESS; }
 #else
 static bool xinput_shake(int i, u8 small_, u8 large) { if (i >= xpad_count()) return false; xpad_rumble(i, small_, large); return true; }
-static int xinput_at(int n) { return n >= 0 && n < xpad_count() ? n : -1; } static bool xinput_read(int i, PadState& p) { return xpad_get(i, p); }
+static int xinput_at(int n) { return n >= 0 && n < xpad_count() ? n : -1; } static bool xinput_read(int i, PadState& p, int threshold) { return xpad_get(i, p, threshold); }
 #endif
 static int dualshocks() { return ds4_count(); }
 // KZ_PAD="12:cross,15.5:down*3": presses on port 0 at the given seconds after start, for unattended runs; "60:quit" asks the game to quit. Real pads are then left alone, unless KZ_PAD_REAL is set too.
@@ -106,39 +123,32 @@ bool pad_xbox_prompts() {
 }
 static void zones(PadState& p) { stick_zone(p.lx, p.ly, gfx_get(GFX_ZONE_LEFT)); stick_zone(p.rx, p.ry, gfx_get(GFX_ZONE_RIGHT)); } // LEFT and RIGHT STICK DEADZONE, for every kind of controller: all are read through here
 #if KZ_GAME == 3
-// One gate per physical controller slot, before split-screen routing or menu input.
-// Keep pressure and digital bits in agreement; while down, retain real analog pressure.
-constexpr int trigger_gap(int percent) { return std::clamp((percent + 2) / 4, 2, 5); }
-constexpr bool trigger_down(int raw, int percent, bool was) {
-    return was ? raw * 100 > (percent - trigger_gap(percent)) * 255
-               : raw * 100 >= percent * 255;
-}
-static_assert(!trigger_down(38, 15, false) && trigger_down(39, 15, false));
-static_assert(trigger_down(29, 15, true) && !trigger_down(28, 15, true));
-static_assert(!trigger_down(29, 15, false) && !trigger_down(0, 8, true));
-static_assert(trigger_down(21, 8, false) && trigger_down(16, 8, true) && !trigger_down(15, 8, true));
-static_assert(trigger_down(153, 60, false) && !trigger_down(140, 60, true));
-static void trigger_gate(int port, int source, int count, PadState* p) {
-    struct Gate { int source = -1, count = -1, percent = 0; bool l = false, r = false; };
-    static Gate states[7]; static std::mutex m;
-    if (port < 0 || port >= 7) return;
-    std::lock_guard g(m); auto& s = states[port];
-    const int percent = std::clamp(gfx_get(GFX_TRIGGER_THRESHOLD), 8, 60);
-    if (!p) { s = {}; return; }
-    if (s.source != source || s.count != count || s.percent != percent) s = { source, count, percent };
-    s.l = trigger_down(p->l2, percent, s.l);
-    s.r = trigger_down(p->r2, percent, s.r);
-    p->l2 = s.l ? p->l2 : 0; p->r2 = s.r ? p->r2 : 0;
-    p->d2 = (u8)((p->d2 & ~3) | (s.l ? 1 : 0) | (s.r ? 2 : 0));
-}
+static_assert(!PadTriggerGate::down(38, 15, false) && PadTriggerGate::down(39, 15, false));
+static_assert(PadTriggerGate::down(29, 15, true) && !PadTriggerGate::down(28, 15, true));
+static_assert(!PadTriggerGate::down(29, 15, false) && !PadTriggerGate::down(0, 8, true));
+static_assert(PadTriggerGate::down(21, 8, false) && PadTriggerGate::down(16, 8, true) && !PadTriggerGate::down(15, 8, true));
+static_assert(PadTriggerGate::down(153, 60, false) && !PadTriggerGate::down(140, 60, true));
+static_assert([] {
+    PadTriggerGate first{}, second{};
+    PadState p{};
+    p.l2 = 39; p.d2 = 0x80; first.apply(p, 15);
+    p.l2 = p.r2 = 32; second.apply(p, 15);
+    if (p.d2 != 0x80 || p.l2 || p.r2) return false; // no inherited presses
+    p.l2 = p.r2 = 32; first.apply(p, 15);
+    if (p.d2 != 0x81 || p.l2 != 32 || p.r2) return false; // only left still held
+    first = {}; first.apply(p, 15);
+    return p.d2 == 0x80 && !p.l2; // new connection in the same slot
+}());
 #endif
 static bool port_read2(int port, PadState& p, bool* used = nullptr) {
     const int n = dualshocks(); const bool ps = port < n;
     const int u = ps ? port : xinput_at(port - n);
-    const bool r = ps ? ds4_get(u, p) : u >= 0 && xinput_read(u, p);
 #if KZ_GAME == 3
-    trigger_gate(port, ps ? u : u + 8, n, r ? &p : nullptr);
+    const int threshold = std::clamp(gfx_get(GFX_TRIGGER_THRESHOLD), 8, 60);
+#else
+    constexpr int threshold = 0;
 #endif
+    const bool r = ps ? ds4_get(u, p, threshold) : u >= 0 && xinput_read(u, p, threshold);
     if (r) { zones(p); if (doing(port, p)) { last_kind = ps ? 1 : xinput_kind(u); if (used) *used = true; } }
     return r;
 }
