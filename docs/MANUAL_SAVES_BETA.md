@@ -9,12 +9,17 @@ to offline solo campaign. Co-op, split-screen and multiplayer are excluded.
 
 1. Build and launch normally. From the main menu, open **Campaign →
    Load Manual Save (Beta)** to see the five numbered slots and quicksave.
-2. Start or continue a solo mission. Reach a checkpoint, wait for the
-   autosave to finish and regain control.
+2. Start or continue a solo mission and wait until you have control.
 3. Open **Pause → Manual Saves (Beta)**, save in a free slot, move away
    and load it. Check your position and objectives.
 4. Restart the game and load the slot from Campaign. **Continue** and
    **Restart Last Checkpoint** still use the game's own checkpoint.
+
+**When can I save?** You can usually save as soon as you gain control in
+a solo mission. If the game set a checkpoint during loading, you don't
+need to reach another one. If saving is unavailable, wait for the scripted
+scene or autosave to finish and try again. Manual saves and quicksaves
+preserve the game's normal checkpoint.
 
 Manual slots live in the active profile's `manual_saves` folder, normally
 `userdata/manual_saves`. The game can still write a normal autosave when
@@ -70,9 +75,8 @@ its own checkpoint.
 checkpoint, so the beta first starts the saved section through Mission Select.
 The start point must be available in this profile. The beta checks the
 section and difficulty again before handing the snapshot to the game. A
-mismatch stops the manual restore. Older slots with unknown difficulty can
-only be loaded in their original section. Save again there in a new slot
-to record the difficulty.
+mismatch stops the manual restore. Each manual save and quicksave records
+the difficulty you were playing on.
 
 A loading screen covers the transition and blocks gameplay input. The beta
 requests a skip for the mission intro as loading permits. Normal story
