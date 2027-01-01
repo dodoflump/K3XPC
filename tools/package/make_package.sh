@@ -14,6 +14,9 @@ TC=build/toolchain; [ -x "$TC/llvm/bin/clang-cl.exe" ] || die "build/toolchain i
 mkdir -p "$O/sdk/include/kz" "$O/sdk/game" "$O/sdk/lib" "$O/sdk/shaders" "$O/tools" "$O/toolchain" "$O/UPDATE AND GAME DATA HERE" || exit 1
 set -e
 cp "$B/K3XPC.exe" "$O/"; cp "$B/K3XPC.lib" "$O/sdk/lib/"
+# The Windows runtime always ships the verified, replaceable SDL3 DLL and license.
+cp third_party/SDL3/lib/x64/SDL3.dll "$O/SDL3.dll"
+cp third_party/SDL3/LICENSE.txt "$O/SDL3-LICENSE.txt"
 for f in README THIRD_PARTY; do sed 's/$/\r/' tools/package/$f.txt > "$O/$f.txt"; done
 { printf '\nOnline play\n\n'; cat online/LICENSE.txt; } | sed 's/\r*$/\r/' >> "$O/THIRD_PARTY.txt"
 sed 's/\r*$/\r/' tools/package/data_folder_note.txt > "$O/UPDATE AND GAME DATA HERE/READ ME - WHAT GOES HERE.txt"   # the launcher writes the same note when it is missing (launcher_data.inc)

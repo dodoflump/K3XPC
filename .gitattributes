@@ -1,0 +1,4 @@
+
+# Keep the official SDL distribution byte-for-byte intact.
+third_party/SDL3/** -text
+third_party/SDL3/LICENSE.txt -whitespace

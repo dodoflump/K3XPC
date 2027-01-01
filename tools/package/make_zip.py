@@ -3,6 +3,7 @@
 import glob, hashlib, os, re, sys, time, zipfile
 src, out = (sys.argv[1:] + ['build/package/K3XPC', 'build/package/K3XPC-1.3.0.zip'][len(sys.argv) - 1:])[:2]
 files = sorted(os.path.relpath(os.path.join(d, f), src).replace(os.sep, '/') for d, _, fs in os.walk(src) for f in fs)
+assert {'SDL3.dll', 'SDL3-LICENSE.txt'} <= set(files), 'Windows package is missing the SDL3 runtime or license'
 bad = [f for f in files if re.search(r'pipelines_known|pipelines\.bin|programs_ahead|driver_cache|\.psarc|\.elf$|EBOOT|\.edat|\.sprx|PIC1|ICON0|\.kzc|\.foz|\.spv|userdata|^game/|\.log$|k2x', f, re.I) and not f.startswith('toolchain/')]
 assert not bad, bad
 bad = [f for f in files if re.search(r'\.(py[cdw]?|bat|cmd|ps1|psm1|vbs|vbe|jse?|wsf|hta|sh|jar|zip)$', f, re.I)]; assert not bad, ('scripts', bad) # none is needed since 1.0.9, and virus scanners guess about them

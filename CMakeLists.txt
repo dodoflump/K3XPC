@@ -115,6 +115,39 @@ endforeach()
 add_dependencies(kz2 k2xpc_game_import)
 set_target_properties(kz2 PROPERTIES ENABLE_EXPORTS ON)
 target_link_libraries(kz2 PRIVATE kz_gpu ${CMAKE_BINARY_DIR}/k2xpc_game_import.lib delayimp.lib)
+
+# Only the Windows runtime and license are vendored. Fetch the matching SDK for
+# headers at developer configure time, never on a player's PC. FetchContent
+# caches the extraction; FETCHCONTENT_SOURCE_DIR_KZ_SDL3 can point to a local SDK.
+include(FetchContent)
+FetchContent_Declare(kz_sdl3
+    URL https://github.com/libsdl-org/SDL/releases/download/preview-3.5.2/SDL3-devel-3.5.2-VC.zip
+    URL_HASH SHA256=fe42d9765e9951c4e44045828847aa943db4bf2c9a3f55831592117e018484a9
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    SOURCE_SUBDIR no-cmake-project)
+FetchContent_MakeAvailable(kz_sdl3)
+set(KZ_SDL3_VENDOR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/SDL3")
+set(KZ_SDL3_INCLUDE_DIR "${kz_sdl3_SOURCE_DIR}/include")
+set(KZ_SDL3_DLL "${KZ_SDL3_VENDOR}/lib/x64/SDL3.dll")
+set(KZ_SDL3_LICENSE "${KZ_SDL3_VENDOR}/LICENSE.txt")
+foreach(required "${KZ_SDL3_INCLUDE_DIR}/SDL3/SDL.h" "${KZ_SDL3_DLL}" "${KZ_SDL3_LICENSE}")
+    if(NOT EXISTS "${required}")
+        message(FATAL_ERROR "Missing SDL3 build dependency: ${required}")
+    endif()
+endforeach()
+file(SHA256 "${KZ_SDL3_DLL}" KZ_SDL3_DLL_HASH)
+if(NOT KZ_SDL3_DLL_HASH STREQUAL "8696294431be61b2e91ccfc3dda9378f50415f10a961c21dfa25b1a580566dbf")
+    message(FATAL_ERROR "Bundled SDL3.dll does not match the pinned release")
+endif()
+target_include_directories(kz2 PRIVATE "${KZ_SDL3_INCLUDE_DIR}")
+target_compile_definitions(kz2 PRIVATE KZ_SDL3_PADS)
+add_executable(sdl_pad_tests EXCLUDE_FROM_ALL tests/pad/test_sdl.cpp)
+target_include_directories(sdl_pad_tests PRIVATE "${KZ_SDL3_INCLUDE_DIR}")
+add_custom_target(kz_sdl3_runtime ALL
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${KZ_SDL3_DLL}" "$<TARGET_FILE_DIR:kz2>/SDL3.dll"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${KZ_SDL3_LICENSE}" "$<TARGET_FILE_DIR:kz2>/SDL3-LICENSE.txt"
+    DEPENDS "${KZ_SDL3_DLL}" "${KZ_SDL3_LICENSE}" VERBATIM)
+add_dependencies(kz2 kz_sdl3_runtime)
 target_compile_options(kz2 PRIVATE -O2 -Z7 /clang:-gline-tables-only -EHsc -W3 -D_CRT_SECURE_NO_WARNINGS) # line tables: profiles name the runtime's own functions (tools/bench/prof.py); the code is the same
 # Profile-guided optimisation of the runtime, with inlining across its files (docs/BUILD.md): "gen" builds an exe that counts how often each path runs (KZ_PGO_OUT, tools/bench/sands.py),
 # "use" builds with those counts. The exe ships finished, so players need nothing for it. For the game code the same gave nothing.

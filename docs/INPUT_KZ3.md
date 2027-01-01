@@ -115,7 +115,7 @@ files share. kz3_input.cpp: play. kz3_cursor.cpp: the pointer in menus. kz3_prom
   - hints: the five that speak of turning the wireless controller are exchanged (port_text.cpp `hint_for_kz3`), in all 20 languages; {LS} is the left
     stick's picture ([ICON group=axisfunction id=MoveX]) because the rotating pictures (default 1, 2) are not on the sheet. `tests/text/run_kz3.sh`: 198 hint
     texts of the player's archive, 133 exchanges, 0 wrong (every language has all five, no Move hint is touched).
-  - **On the Steam Deck** its own controls get their own names: L1 R1 L2 R2 L3 R3, VIEW, MENU, grey A B X Y (`pad_deck_prompts()`: kind 3 of `xinput_kind()`, the pad with 28DE:1205); any other controller connected to the Deck gets what it gets on Windows. `KZ_PROMPTS=deck` for tests.
+  - **On the Steam Deck** its own controls get their own names: L1 R1 L2 R2 L3 R3, VIEW, MENU, grey A B X Y (`pad_deck_prompts()`: kind 5 of `xinput_kind()`, the pad with 28DE:1205); any other controller connected to the Deck gets what it gets on Windows. `KZ_PROMPTS=deck` for tests.
   - PS4/PS5 controllers keep the game's pictures and words. `KZ_PROMPTS=xbox|ps`, `KZ_HINT_LOG=1`, `KZ_HINT_TEST=..`, `KZ_PROMPT_LOG=1` (the sheet and its records),
     `KZ_ICONS_OUT=file` (the sheet with the Xbox buttons, 4096x2048 BGRA).
 - **Languages**: port_text.cpp has Killzone 3's 20 (added English UK, Latin American Spanish, Brazilian Portuguese, Turkish to every text). The language of
@@ -371,7 +371,9 @@ candidates +0x48 0x619A28, +0x5C 0x6196F8).
 - Log: `KZ_PAD_LOG=1`. With `KZ_PAD_REAL=1` the scripted pad words do nothing: fire with the mouse (`mouse1`).
 
 ## Gyro aiming, INVERT MOUSE X, swapped mouse buttons (1 January 2027)
-- Issue 66, as in K2XPC: CONTROLLER page with GYRO AIMING (OFF, WHILE AIMING, ALWAYS; OFF on a first start), GYRO TYPE (PLAYER SPACE, WORLD SPACE), GYRO SENSITIVITY (25 to 600 %, 200 at first). In port_settings.txt `gyro_aiming`, `gyro_type`, `gyro_sensitivity`. PS4 and PS5 controllers (ds4.cpp), the Steam Controller (steam_hid.cpp), the Steam Deck (linux/src/pads.cpp).
+- Issue 66, as in K2XPC: CONTROLLER page with GYRO AIMING (OFF, WHILE AIMING, ALWAYS; OFF on a first start), GYRO TYPE (PLAYER SPACE, WORLD SPACE), GYRO SENSITIVITY (25 to 600 %, 200 at first). In port_settings.txt `gyro_aiming`, `gyro_type`, `gyro_sensitivity`. PS4 and PS5 controllers (ds4.cpp), the Steam Controller (steam_hid.cpp), the Steam Deck and SDL gamepads with an accelerometer and gyroscope (linux/src/pads.cpp and runtime/src/sdl_pad.cpp).
+- SDL sensor readings go through `sdl_motion.h` into the same `GyroSense` as the native drivers. Aim uses degrees/s and g. The separate PS3 sensor values drive valves and charges. PUZZLE MOTION (`gyro`, on by default) controls those interactions independently of aiming. A controller in XInput mode may expose only buttons and axes. Use a mode that exposes both sensors for motion.
+- SDL triggers use 1.3.0's per-device `PadTriggerGate` with TRIGGER THRESHOLD (8–60%, default 15%). The launcher reads raw controls.
 - The movement is added to the view after the game's stick curve and its aiming help: on foot and at mounted guns in `HOOK(00698A98)` (out: radians a second), in the exoskeleton with the mouse's way (kz3_input.cpp). Through sights it is slowed by the zoom like the mouse. Off in split screen.
 - Tested with a scripted controller (`gx/ gy/ lean/` in KZ_PAD_LIVE, `build/gyro.sh`): 20 degrees a second for 2 s at 200 % turn 79 to 80 degrees; each picture's part is even (0.331 to 0.337 degrees at 120 fps); WHILE AIMING does nothing from the hip; stick and gyro add up; exoskeleton both ways. The Linux build on the Deck, scripted too: 79.5 degrees, no drift (the log's `gyro:` figures are sums, not speeds). WORLD SPACE: 79.8 degrees upright, at a slant when the controller leans. After a key or a clear movement of the mouse the gyro waits for a stick or a button (kbm_active). Not tried: real controllers, people's hands.
 - INVERT MOUSE X turns left and right round, on foot and in the exoskeleton. Windows' "switch primary and secondary buttons" is honoured (untested).
@@ -399,7 +401,7 @@ candidates +0x48 0x619A28, +0x5C 0x6196F8).
 - **D-pad, keyboard.** Hints name SelectUp, Down, Left, Right (71 to 74), which the game never listens to. `meant()` gives what the d-pad does there: up is the sniper's zoom where the hint speaks of zooming (`hint_zooms`), else the way to the objective; down, left, right are the weapons.
   "Press the Right button [..]" loses "the Right button" beside a key, in all languages (`hint_no_dpad`; checked by tests/text/run_kz3.sh against the archive). LandVehicleResetCamera (48, square) has the RELOAD key now.
 - **D-pad, Xbox.** The four pictures on the sheet are drawn over (`xbox_caps`), menus write [UP], [LEFT/RIGHT].. .
-- **CO-OP with one PS4/PS5 and one Xbox controller** (`pads_differ`): the prompts of both followed whoever pressed last. Now the sheet keeps the game's pictures, the Xbox ones stand below it, and each player gets his own (`pad_key`). One picture for both remains: the tab on the grenades.
+- **CO-OP with different controllers**. AUTO follows each player's layout for button hints, including Xbox, Nintendo, Steam Deck and PlayStation. The sheet keeps the PlayStation pictures when present, otherwise it shows the first player's layout. The second layout uses separate pictures (`pad_key`). The grenade tab remains shared. A manual icon choice applies to both players.
   Tests: KZ_PAD_KINDS=1 or 2 (who has the Xbox one), KZ_HINT_TEST="=text with [ICON ..]".
 
 ## The mouse read just in time (29 December 2026)
