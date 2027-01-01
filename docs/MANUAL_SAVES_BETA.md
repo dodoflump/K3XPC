@@ -1,39 +1,24 @@
 # Manual saves for solo campaign (Windows beta)
 
-Use five numbered slots and one quicksave to return to a point between
-checkpoints. **Continue** and **Restart Last Checkpoint** still load the
-game's own checkpoint. Manual saves are optional and disabled by default.
+**Launch K3XPC normally.** Manual saves are enabled automatically on the
+supported Windows build (K3XPC 1.2.4, BCUS98234 update 1.14). No launch flags,
+special profile, script or extra software are needed. The feature is limited
+to offline solo campaign. Co-op, split-screen and multiplayer are excluded.
 
-## Try the beta
+## Quick test
 
-This version targets K3XPC 1.2.4 on Windows with BCUS98234 update 1.14.
-It supports offline solo campaign only. Co-op, split-screen and multiplayer
-are excluded. The snapshot represents one player and one campaign world.
+1. Build and launch normally. From the main menu, open **Campaign →
+   Load Manual Save (Beta)** to see the five numbered slots and quicksave.
+2. Start or continue a solo mission. Reach a checkpoint, wait for the
+   autosave to finish and regain control.
+3. Open **Pause → Manual Saves (Beta)**, save in a free slot, move away
+   and load it. Check your position and objectives.
+4. Restart the game and load the slot from Campaign. **Continue** and
+   **Restart Last Checkpoint** still use the game's own checkpoint.
 
-1. Build the Windows runtime from this branch using [BUILD.md](BUILD.md).
-   Keep the new `K3XPC.exe` and its SDK files in a separate beta directory.
-   Copy [Start-ManualSavesBeta.ps1](../tools/package/Start-ManualSavesBeta.ps1)
-   beside that executable.
-2. Use PowerShell 7.4 or later in the beta directory. Replace the example
-   path below with the root of your existing built game. It should contain
-   `game` and `UPDATE AND GAME DATA HERE`. The first command checks paths
-   without launching. The second starts the beta.
-
-   ```powershell
-   .\Start-ManualSavesBeta.ps1 -GameRoot 'C:\Games\K3XPC' -CheckOnly
-   .\Start-ManualSavesBeta.ps1 -GameRoot 'C:\Games\K3XPC'
-   ```
-
-3. Start a solo campaign in the beta profile. Reach a normal checkpoint,
-   wait for the autosave to finish and regain control before trying to save.
-   A valid checkpoint buffer and a known difficulty are required.
-
-The script sets `KZ_MANUAL_SAVE_PROBE=1` for the launched process and uses
-`manual-save-probe-userdata` beside the beta executable. The runtime checks
-that profile path and the expected game functions before enabling the menus.
-The launcher reuses the game files and gives the beta its own profile.
-Keep that folder when updating and back it up before testing. A mission
-change can trigger a normal autosave **inside the beta profile**.
+Manual slots live in the active profile's `manual_saves` folder, normally
+`userdata/manual_saves`. The game can still write a normal autosave when
+a mission changes. Use a test profile or keep a backup of your progress.
 
 ## Controls
 
@@ -45,7 +30,7 @@ change can trigger a normal autosave **inside the beta profile**.
 | Quick Load | **F8** loads the quicksave without confirmation. Unsaved progress will be lost. |
 | Change keys | Use **PC Settings → Mouse and Keyboard**. The menu shows the current bindings. If a default key was already in use, check for an unbound action. |
 
-The files live under `manual-save-probe-userdata/manual_saves/` as
+The files live under `manual_saves/` as
 `campaign-1.kzs` through `campaign-5.kzs` and `quicksave.kzs`.
 
 Use the hotkeys during ordinary gameplay. Menus, movies, death and some
@@ -111,5 +96,5 @@ does not establish where a file came from.
   Try repeated loads during a transition and a queued load interrupted by death.
 - Check that co-op, movies and restricted states prevent manual saves.
 - For unexpected behavior, include the section, difficulty, action and
-  relevant `manual saves:` lines from `probe-stderr.log` in the beta directory.
+  relevant `manual saves:` lines from `userdata/k3xpc.log` on a normal launch.
   Copy those lines before the next launch.
