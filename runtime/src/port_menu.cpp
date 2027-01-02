@@ -76,7 +76,7 @@ struct Inflate {
     }
 };
 }
-static u64 be(const u8* p, int n) { u64 v = 0; while (n--) v = v << 8 | *p++; return v; }
+static constexpr u64 be(const u8* p, int n) { u64 v = 0; while (n--) v = v << 8 | *p++; return v; }
 static void put(u8* p, int n, u64 v) { while (n--) { p[n] = (u8)v; v >>= 8; } }
 
 // ---- the page
@@ -474,11 +474,14 @@ static bool k3_quit(std::string& s, const char* script, const char* cls, const s
 }
 #if KZ_GAME == 3 && (defined(_WIN32) || defined(K2XPC_LINUX))
 // Menu requests survive unpausing. Hotkeys require uninterrupted gameplay.
+static constexpr int menu_save_request = 1;
 static constexpr int quick_load_request = 3;
 static constexpr int quick_save_request = 4;
 // The arriving request may wait another frame for the archive to settle.
 // Keep checking the chosen snapshot until the native read is dispatched.
 static constexpr int routed_load_request = 5;
+static constexpr int stream_wait_request = 6;
+static constexpr int stream_checked_request = 7;
 static std::atomic<int> manual_probe_request{0};
 static std::atomic<u32> manual_probe_world{0};
 static std::atomic<u64> manual_probe_since{0};
@@ -529,6 +532,7 @@ static bool manual_probe_solo(PPUContext&, bool gameplay = true) {
         (!gameplay || (film_state == FILM_NONE && !kz3_film_on() && !kz3_cut_scene() && !kz3_death_camera()));
 }
 static void manual_leave_play(bool main_menu);
+static void manual_cancel_unstarted(bool film);
 static const std::string manual_dialogs=R"gum(<dialog id="dlg_slots" label="MANUAL SAVES (BETA)" cancelable="true">
     <dialogoption id="ms1" label="SLOT 1" value="slot1"/>
     <dialogoption id="ms2" label="SLOT 2" value="slot2"/>
@@ -672,7 +676,6 @@ static bool k3_campaign_pause(std::string& s) { // The game quits when its fade 
     if (!manual_probe_installed) return true;
     const std::string on = "\t\tfunction OnPageOn()" + nl;
     const std::string items=R"gum(<listitem class="campoptions" id="ltm_port_manual" label="MANUAL SAVES (BETA)" visible="false" onaccept="script(optionsscript, PortManual)"/>
-<listitem class="campoptions" id="ltm_port_cancel" label="CANCEL MANUAL LOAD" visible="false" onaccept="script(optionsscript, PortCancelLoad)"/>
 )gum";
     const std::string dialog=R"gum(<dialog id="dlg_port_manual" label="MANUAL SAVES (BETA)" default-focus="manual_save" cancelable="true">
     <dialogoption id="manual_save" label="SAVE GAME" value="save"/>
@@ -692,16 +695,11 @@ function PortManualClose(e)
         PortSlots(op)
     end
 end
-function PortCancelLoad()
-    ceTrace("PORTjcancel")
-    BackToGame()
-end
 )lua";
     const std::string init=R"lua(local visible = ceTrace("PORTjvisible") == "1"
 local waiting = ceTrace("PORTjwaiting") == "1"
 gRoot:GetTag("ltm_port_manual"):SetVisible(visible and not waiting)
 gRoot:GetTag("ltm_port_manual"):SetEnabled(ceTrace("PORTjallowed") == "1")
-gRoot:GetTag("ltm_port_cancel"):SetVisible(visible and waiting)
 )lua";
     const bool added=replace_once(s,quit,items+quit) && replace_once(s,on,manual_slot_script(false)+actions+on+init)
         && replace_once(s,k3_ask,manual_dialogs+dialog+k3_ask);
@@ -741,6 +739,7 @@ if ceTrace("PORTjlaunch") == "1" then
             for j = 1, nodes do
                 local item = row.."/node["..j.."]"
                 if (0 + data:GetData(item.."/id/text()") == node and data:GetData(item.."/mode[1]/unlocked/text()") == "true") then
+                    -- A streamed section is not a position in the chapter menu.
                     first = ix
                     break
                 end
@@ -772,7 +771,7 @@ end
 )lua";
     // Both a chosen slot and a pending cross-mission restore launch here.
     const std::string select="<listitem id=\"ltm_select\"";
-    const std::string row="<listitem id=\"ltm_manual_load\" visible=\"false\" label=\"LOAD MANUAL SAVE (BETA)\" onaccept=\"script(campaignscript,PortManualLoad)\"/>"+nl;
+    const std::string row="<listitem id=\"ltm_manual_load\" label=\"LOAD MANUAL SAVE (BETA)\" onaccept=\"script(campaignscript,PortManualLoad)\"/>"+nl;
     const std::string info=R"lua(elseif (selected_item == "ltm_manual_load") then
                 gRoot:GetTag("txt_info_header"):SetValue("MANUAL SAVES (BETA)")
                 gRoot:GetTag("txt_info"):SetValue("Load a solo campaign slot. Continue uses the normal checkpoint. Magazines may refill and bodies may disappear.")
@@ -994,7 +993,20 @@ static void trace_call(PPUContext& ctx, u8* base) { // "PORTK5": row 5 of the co
         text = kbm_active() ? (w == "Press Start" ? std::string("Press ENTER to start") : w.replace(at, 5, "ENTER")) : pad_xbox_prompts() ? (w == "Press Start" ? std::string("Press MENU to start") : w.replace(at, 5, "MENU")) : w; if (static std::string said; said != text) { said = text; kz_log("start screen: %s", text.c_str()); } break; } // the user's wording; other languages keep their own sentence, a PS4 or PS5 controller the game's own text
     case 'W': { std::string w = t + 5; if (!warning_says_pc(w)) { kz_log("port menu: the warning keeps its words: %s", w.c_str()); ctx.r[3] = 0; return; } text = w; kz_log("port menu: the warning speaks of the PC: ..%s", w.c_str() + (w.size() > 90 ? w.size() - 90 : 0)); break; }
     case 'O': movie_k3_page(atoi(t + 5)); ctx.r[3] = 0; return; // a film of the start opened (1 logo, 2 story, 3 intro) or closed (0): k3_intro
-    case 'f': { const int n = atoi(t + 5); if (!n) film_opened = 0; else if (!film_opened) film_opened = kbm_now(); if (film_state.exchange(n) != n) kz_log("film: %s%s", n == 0 ? "its page closed" : n == 1 ? "plays" : n == 2 ? "paused, still loading" : "paused, can be skipped", n && !kz3_film_on() ? " (the engine names no film)" : ""); ctx.r[3] = 0; return; } // k3_film
+    case 'f': { // k3_film
+        const int n=atoi(t+5);
+        if (!n) film_opened=0;
+        else if (!film_opened) film_opened=kbm_now();
+        if (film_state.exchange(n)!=n) {
+#if KZ_GAME == 3 && (defined(_WIN32) || defined(K2XPC_LINUX))
+            // The level script can stop ticking for the entire movie.
+            if (n && manual_probe_installed) manual_cancel_unstarted(true);
+#endif
+            kz_log("film: %s%s", n == 0 ? "its page closed" : n == 1 ? "plays" : n == 2 ? "paused, still loading" : "paused, can be skipped", n && !kz3_film_on() ? " (the engine names no film)" : "");
+        }
+        ctx.r[3]=0;
+        return;
+    }
     case 'J': text = std::to_string(kbm_row_on(atoi(t + 5))); break; case 'I': { const int r = atoi(t + 5); const char* eq = strchr(t + 5, '='); if (eq && r < ROW_ACTIONS && atoi(eq + 1) != kbm_row_on(r)) kbm_row_press(r); ctx.r[3] = 0; return; } // "PORTI1=1": AIM becomes TOGGLE
     case 't': { TrophyLine l; const int i = t[5] ? atoi(t + 6) : 0; switch (t[5]) { // TROPHIES
         case 'F': text = std::string("ltm_port_") + (tro_page ? tro_page : trophy_count() ? "all" : "topt") + "_"; tro_page = nullptr; trophy_rows_prepare(); break;
@@ -1021,6 +1033,31 @@ static void hook_trace(u32 entry, u32 name, u32 stub) { // entry: {name, descrip
 #include "manual_disk_probe.h"
 // Use only the two fixed calls, on the level scripting thread, not the pause-menu Lua state.
 // The existing development hook uses the same empty-stack sequence for calling Lua.
+static constexpr bool manual_save_requested(int request) {
+    return request==menu_save_request || request==quick_save_request;
+}
+// Archive traffic includes normal asset streaming. Prefer the existing lull,
+// but cap the wait for it on writes. Manager, player, world, script stack
+// and checkpoint checks are independent of this hint and remain mandatory.
+static constexpr bool manual_archive_ready(int request,u64 elapsed,u64 quiet) {
+    if (manual_save_requested(request)) return quiet>1000 || elapsed>=1000;
+    if (request==quick_load_request || request==stream_checked_request)
+        return quiet>=250 || elapsed>=1000;
+    return quiet>1000;
+}
+static_assert(manual_archive_ready(quick_load_request,1000,0));
+static_assert(manual_archive_ready(stream_checked_request,1000,0));
+static_assert(!manual_archive_ready(stream_checked_request,999,249));
+static_assert(!manual_archive_ready(quick_load_request,999,249));
+static_assert(!manual_archive_ready(quick_save_request,999,1000));
+static_assert(!manual_archive_ready(menu_save_request,999,1000));
+static_assert(manual_archive_ready(quick_save_request,0,1001));
+static_assert(manual_archive_ready(menu_save_request,0,1001));
+static_assert(manual_archive_ready(quick_save_request,1000,0));
+static_assert(manual_archive_ready(menu_save_request,1000,0));
+static_assert(!manual_archive_ready(2,4999,999));
+static_assert(!manual_archive_ready(routed_load_request,4999,999));
+static_assert(!manual_archive_ready(stream_wait_request,29999,999));
 static PPUFunc* manual_probe_time_orig;
 static void manual_probe_time(PPUContext& ctx, u8* base) {
     static thread_local bool inside = false;
@@ -1109,12 +1146,23 @@ static void manual_probe_time(PPUContext& ctx, u8* base) {
     int queued = manual_probe_request.load();
     if (queued) {
         const bool quick = queued==quick_load_request || queued==quick_save_request;
-        const bool arriving = queued==routed_load_request;
-        const int requested = queued==1 || queued==quick_save_request ? 1 : 2;
+        const bool streaming=queued==stream_wait_request;
+        const bool checked_stream=queued==stream_checked_request;
+        const bool arriving=queued==routed_load_request || streaming || checked_stream;
+        static thread_local u64 poll_stream_at=0;
+        const int requested = manual_save_requested(queued) ? 1 : 2;
         const bool changed_world = manual_probe_world.load() != manual_probe_game();
-        const bool expired = changed_world || GetTickCount64() - manual_probe_since.load() > 5000;
+        const u64 since=manual_probe_since.load();
+        const u64 elapsed=GetTickCount64()-since;
+        const u64 archive_quiet=fs_archive_quiet_ms();
+        const bool expired = changed_world || elapsed > (streaming ? 30000u : 5000u);
         const bool playable = !expired && kz3_in_game() && kz3_mouse_for_view() &&
             manual_probe_solo(ctx) && manual_player_ready();
+        // Keep the last actual wait reason. The timeout frame may be the
+        // first script tick after a long pause, with every gate now clear.
+        static thread_local u64 last_since=0, last_elapsed=0;
+        static thread_local int last_request=0;
+        static thread_local const char* last_wait=nullptr;
         if (expired || (quick && !playable)) {
             if (manual_probe_request.compare_exchange_strong(queued,0)) {
                 const bool death = quick && !expired && kz3_death_camera();
@@ -1126,18 +1174,34 @@ static void manual_probe_time(PPUContext& ctx, u8* base) {
                         rsx::QuickLoadTimeout : rsx::QuickLoadCancelled);
                 else rsx::show_manual_notice(queued==quick_save_request ? rsx::QuickSaveCancelled :
                     requested==1 ? rsx::SaveFailed : rsx::LoadCancelled);
-                kz_log("manual saves: %s cancelled (%s) game=%d input=%d player=%d soldier=%d film=%d quiet_ms=%llu stack-empty=%d",
+                const bool observed=last_wait && last_since==since && last_request==queued;
+                kz_log("manual saves: %s cancelled (%s) game=%d input=%d player=%d soldier=%d film=%d quiet_ms=%llu stack-empty=%d elapsed_ms=%llu last_wait=%s last_poll_ms=%llu",
                     quick ? (requested==1 ? "quick save" : "quick load") : requested==1 ? "save" : "load", reason,
                     (int)kz3_in_game(), (int)kz3_mouse_for_view(), (int)(kz3_player()!=0), (int)(kz3_soldier()!=0), (int)kz3_film_on(),
-                    (unsigned long long)fs_archive_quiet_ms(), (int)(guest_mapped(top) && guest_mapped(bottom) && ld32(P(top)) == ld32(P(bottom))));
+                    (unsigned long long)archive_quiet, (int)(guest_mapped(top) && guest_mapped(bottom) && ld32(P(top)) == ld32(P(bottom))),
+                    (unsigned long long)elapsed, observed ? last_wait : "none", (unsigned long long)(observed ? last_elapsed : 0));
             }
-        } else if (playable && fs_archive_quiet_ms() > 1000
-            && probe_manager_idle(manual_probe_game()+0x17C)
-            && guest_mapped(top) && guest_mapped(bottom) && ld32(P(top)) == ld32(P(bottom))) {
-            if (manual_probe_request.compare_exchange_strong(queued,0)) {
+        } else {
+            const char* wait=nullptr;
+            if (!playable) wait="gameplay";
+            else if (streaming && GetTickCount64()<poll_stream_at) wait="section poll";
+            else if (!manual_archive_ready(queued,elapsed,archive_quiet)) wait="archive";
+            else {
+                wait=probe_manager_blocker(manual_probe_game()+0x17C);
+                if (!wait && (!guest_mapped(top) || !guest_mapped(bottom) || ld32(P(top))!=ld32(P(bottom))))
+                    wait="script stack";
+            }
+            if (wait) {
+                last_since=since;
+                last_request=queued;
+                last_elapsed=elapsed;
+                last_wait=wait;
+            } else if (manual_probe_request.compare_exchange_strong(queued,0)) {
+                last_wait=nullptr;
                 if (requested==2) rsx::show_manual_notice(rsx::ClearLoadNotice);
-                if (quick) kz_log("manual saves: quick %s dispatch after %llu ms",requested==1 ? "save":"load",
-                    (unsigned long long)(GetTickCount64()-manual_probe_since.load()));
+                if (quick || requested==1) kz_log("manual saves: %s dispatch after %llu ms, quiet_ms=%llu",
+                    !quick ? "menu save" : requested==1 ? "quick save" : "quick load",
+                    (unsigned long long)elapsed,(unsigned long long)archive_quiet);
                 inside=true;
                 auto script=[&](const char* source) {
                     PPUContext c = ctx;
@@ -1157,6 +1221,17 @@ static void manual_probe_time(PPUContext& ctx, u8* base) {
                     std::string answer=result ? (const char*)P(result) : "";
                     st32(P(top), ld32(P(bottom)));
                     return answer;
+                };
+                // Contexts originate in saves, so accept only Section_ identifiers
+                // composed of ASCII letters, digits and underscores. Other names
+                // cannot reach either Lua call, even in a hand-edited slot.
+                const auto section_call=[&](std::string_view target,bool load) -> std::string {
+                    const auto name=probe_stream_section(target);
+                    if (name.empty()) return "invalid section";
+                    std::string command=load ? "gGame:LoadSection('" : "return gGame:IsActiveSection('";
+                    command.append(name.data(),name.size());
+                    command+=load ? "',nil,nil); return 'waiting'" : "') and 'yes' or 'no'";
+                    return script(command.c_str());
                 };
                 const int index=manual_selected_slot.load();
                 const u32 world=manual_probe_game(), manager=world+0x17C;
@@ -1182,10 +1257,33 @@ static void manual_probe_time(PPUContext& ctx, u8* base) {
                         rsx::show_manual_notice(rsx::LoadCancelled);
                     } else if (manual_probe_world.load()!=manual_probe_game() || !manual_probe_solo(ctx)) {
                         manual_leave_play(false);
+                    } else if (arriving && !checked_stream && saved!=context &&
+                               probe_same_stream_mission(context,saved) && difficulty==probe_loaded[61] &&
+                               (streaming || probe_stream_pair(manager))) {
+                        // Load just once after Mission Select launches the saved node.
+                        // Further polls share the original deadline.
+                        const auto result=streaming ? std::string("waiting") : section_call(saved,true);
+                        if (!streaming) kz_log("manual saves: requesting streamed section %s -> %s: %.100s",
+                            context.c_str(),saved.c_str(),result.c_str());
+                        if (result=="waiting" && world==manual_probe_game() && manual_probe_solo(ctx,false)) {
+                            if (!streaming) {
+                                manual_probe_since=GetTickCount64();
+                                manual_cover_until=GetTickCount64()+40000;
+                            }
+                            poll_stream_at=GetTickCount64()+250;
+                            manual_probe_request=stream_wait_request;
+                        } else rsx::show_manual_notice(rsx::LoadCancelled);
                     } else if (requested==2 && (saved!=context || (probe_loaded[61] && probe_loaded[61]!=difficulty))) {
                         kz_log("manual saves: slot needs %.128s difficulty code %u",saved.c_str(),(unsigned)probe_loaded[61]);
                         // The slot dialog confirmed leaving gameplay, or the
                         // player explicitly requested a quick load.
+                        if (arriving && probe_manager_idle(manager)) {
+                            const u32 addr=ld32(P(manager+0x34));
+                            if (probe_disk_range(addr,probe_disk_capacity) && probe_disk_snapshot(P(addr),ld32(P(manager+0x38))))
+                                kz_log("manual saves: arrival level %u node %u active %u section count %u first %u",
+                                    unsigned(be(P(addr)+144,2)),unsigned(P(addr)[140]),unsigned(P(addr)[5]),
+                                    unsigned(P(addr)[7]),unsigned(P(addr)[8]));
+                        }
                         if (arriving || !probe_begin(index,ManualRoute::Returning)) {
                             rsx::show_manual_notice(rsx::LoadCancelled);
                         } else {
@@ -1196,7 +1294,25 @@ static void manual_probe_time(PPUContext& ctx, u8* base) {
                                 rsx::show_manual_notice(rsx::LoadCancelled);
                             }
                         }
-                    } else if (requested==2 && !probe_can_restore(manager)) {
+                    } else if ((streaming || checked_stream ||
+                                (requested==2 && !probe_can_restore(manager) && probe_stream_pair(manager))) &&
+                               (section_call(saved,false)!="yes" || world!=manual_probe_game() ||
+                                !manual_probe_solo(ctx) || !probe_manager_idle(manager))) {
+                        kz_log("manual saves: streaming destination not confirmed for %s",saved.c_str());
+                        rsx::show_manual_notice(rsx::LoadCancelled);
+                    } else if (requested==2 && !checked_stream && saved==context &&
+                               !probe_can_restore(manager) && probe_stream_pair(manager) && probe_prepare_capture(manager)) {
+                        // A same-section reload (including F8) can still have the
+                        // original checkpoint. Recheck the live snapshot each time.
+                        kz_log("manual saves: validating streamed section %s in memory",saved.c_str());
+                        probe_index=stream_check_index;
+                        manual_probe_since=GetTickCount64();
+                        manual_cover_until=GetTickCount64()+25000;
+                        manual_probe_disk_pending=1;
+                        if (script("gGame:CreateSaveGame(); return 'queued'")=="queued")
+                            probe_finish_capture(ctx,world,true);
+                        else probe_fail_capture("stream validation script");
+                    } else if (requested==2 && !(checked_stream ? probe_stream_seed_intact(world) : probe_can_restore(manager))) {
                         kz_log("manual saves: active checkpoint incompatible with slot %d",index);
                         rsx::show_manual_notice(requested==1 ? rsx::SaveFailed : rsx::LoadCancelled);
                     } else {
@@ -1206,7 +1322,7 @@ static void manual_probe_time(PPUContext& ctx, u8* base) {
                             manual_cover_until=GetTickCount64()+15000;
                             kz_log("manual saves: covering slot %d restore",index);
                         }
-                        manual_probe_since=GetTickCount64(); manual_probe_disk_pending=requested;
+                        manual_probe_since=GetTickCount64(); manual_probe_disk_pending=checked_stream ? verified_stream_read : requested;
                         const auto result=script(requested==1 ? "gGame:CreateSaveGame(); return 'queued'" :
                             "gGame:LoadSaveGame(); return 'queued'");
                         if (result!="queued") {
@@ -1221,7 +1337,7 @@ static void manual_probe_time(PPUContext& ctx, u8* base) {
                     kz_log("manual saves: native save manager busy");
                     rsx::show_manual_notice(requested==1 ? rsx::SaveFailed : rsx::LoadCancelled);
                 }
-                if (requested==2 && !manual_probe_disk_pending.load() && probe_route.load()==ManualRoute::Idle)
+                if (requested==2 && !manual_probe_request.load() && !manual_probe_disk_pending.load() && probe_route.load()==ManualRoute::Idle)
                     manual_cover_until=0;
                 inside = false;
             }

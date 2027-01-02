@@ -12,8 +12,26 @@ co-op disables the feature and cancels pending requests.
 Use a keyboard or map Deck controls to F5 and F8 in Steam Input for quick actions.
 Native Linux and Deck gameplay testing is pending. Other platforms remain excluded.
 
-This branch targets 1.3.0. The gameplay results below come from earlier Windows
-builds. Repeat the checklist on 1.3.0 before marking the draft ready for review.
+## Windows playtest results
+
+The [combined Windows 1.3.0 build #11](https://github.com/rckrz6/K3XPC/actions/runs/53224353340)
+included these save changes alongside separate controller changes. The controller
+changes are outside this PR.
+
+- All 20 quicksaves succeeded across Lab Firing Range (9) and Factory (11).
+  The log confirmed that the game’s checkpoint buffer was restored each time.
+  Seventeen saves started after the one-second wait for archive activity.
+- Both quickloads succeeded, including a cross-mission return to Lab Firing
+  Range. Overwriting slot 5 from the pause menu also used the one-second
+  fallback. Reloading it restored the Factory save. The other four slots and
+  the quicksave remained byte-for-byte unchanged during the overwrite test.
+- Earlier 1.3.0 Windows tests covered loading Courtyard Battle from the main
+  menu, switching missions and difficulties, loading after a restart, loading
+  after revival, and deleting an unreadable slot.
+
+The movie interruption check still needs an in-game test with a save queued
+just before the movie begins. The checklist below includes additional cases
+for reviewers.
 
 ## Quick test
 
@@ -51,11 +69,15 @@ The files live under `manual_saves/` as
 
 Use the hotkeys during ordinary gameplay. Menus, movies, death and some
 scripted sequences can block requests. Avoid saving during vehicle sequences
-or transitions. An accepted hotkey request can wait up to five seconds for
-loading and checkpoint activity to settle. The save captures the moment
-it runs. You can still take damage while a quickload is queued. Repeated
-presses do not stack. Pausing, dying or leaving solo play can cancel a
-pending request. After respawning, press Quick Load again once in control.
+or transitions. Quick Save and numbered saves prefer a second of quiet
+archive activity. Quick Load prefers a quarter second. After one second
+in the queue, background reads alone no longer delay any of these actions.
+Gameplay, script and checkpoint checks still apply, with a five-second
+dispatch deadline. A movie cancels an unstarted save. A save captures the
+moment it runs. You can still take damage while a quickload is queued.
+Repeated presses do not stack. Pausing, dying or leaving solo play can
+cancel a pending hotkey. After respawning, press Quick Load again once in
+control.
 
 If a save fails, wait for normal gameplay and try again. The game must
 produce a snapshot or queue a specific save request. A later autosave
@@ -103,19 +125,26 @@ its own checkpoint.
 
 **Cross-mission loading is experimental.** Continue can lead to a different
 checkpoint, so the beta first starts the saved section through Mission Select.
-The start point must be available in this profile. The beta checks the
-section and difficulty again before handing the snapshot to the game. A
-mismatch or a change to the selected snapshot during the transition
-stops the manual restore. Each manual save and quicksave records
-the difficulty you were playing on.
+The saved start node must be unlocked. If the saved section history extends
+the checkpoint's history on that same node, the loader asks the game to
+stream the named destination. It waits up to 30 seconds for activation.
+Section IDs can skip numbers. When the game still holds the earlier checkpoint,
+a temporary capture verifies the destination in memory without writing a slot.
+The loader accepts the original path or a direct jump from the same checkpoint
+to the same active section. Repeated IDs, conflicting paths and transitions
+that need additional mission scripting may prevent a restore.
+The beta checks the section and difficulty again before handing the snapshot
+to the game. A mismatch or a change to the selected snapshot during the
+transition stops the manual restore. Each slot records the difficulty you
+were playing on.
 
 A loading screen covers the transition and blocks gameplay input. The beta
 requests a skip for the mission intro as loading permits. Normal story
 movies and audio settings are unchanged. A mission transition can wait up
 to two minutes and the native restore has a separate 15-second timeout.
 Pausing and resuming keeps the loading screen and the original deadline.
-Choose **Cancel Manual Load** while waiting to stop the restore. This leaves you
-in the mission that has loaded. Reopen pause for the normal options.
+There is no separate cancel action once a mission transfer starts. You can
+still back out before confirming an overwrite or deletion.
 
 The reader checks file size, format, title ID, context, snapshot structure
 and checksum. It accepts V2 and V3 slots and ignores the old V3 magazine
@@ -124,12 +153,25 @@ does not establish where a file came from.
 
 ## Review checklist
 
+- Save in Courtyard Battle after entering from City Blocks. Restart, load
+  the save and verify location and objectives. Without reaching another
+  checkpoint, save to an empty slot, reload it, then quicksave, move and
+  quickload. Check that Restart Last Checkpoint uses the native checkpoint.
+  Repeat from City Blocks with F8.
+- Repeat on another mission with a streamed section. Check the destination,
+  objectives, and player position after restarting the game and loading.
+  Confirm that saving and reloading still work before the next checkpoint.
+- Test Quick Load while moving through a streaming area and after revival.
+- During background streaming, test F5 and a pause-menu save to an empty
+  or disposable slot. Reload both and verify the location and objectives.
+  Check the dispatch times and the checkpoint restoration log. If a movie
+  interrupts a queued save, verify it never writes in the next mission.
 - Save in two different slots. Cancel an overwrite and a deletion, then
   restart the game and confirm the original slots still load.
 - After a failed save, reach a native autosave. Check that the manual file
   stayed unchanged and Restart Last Checkpoint uses the new autosave.
 - Pause during a cross-mission load. Resume with Back and with Start. Check
-  that the temporary checkpoint stays hidden. Repeat with Cancel Manual Load.
+  that the temporary checkpoint stays hidden.
 - On a disposable profile, replace a slot while its delete prompt is open.
   Confirm and check that the replacement survives. Delete a damaged copy
   and verify the other slots are intact.
@@ -151,7 +193,9 @@ does not establish where a file came from.
   save menu and key bindings are absent. F5 and F8 must leave all slot files
   unchanged and produce no messages or loading screen. Return to offline solo
   play and verify that no earlier request runs.
-- On native Linux and Steam Deck, repeat the solo and blocked-mode tests. Check the restore cover, save notices and key bindings. Confirm Back preserves a disposable slot and Delete removes only that slot.
+- On native Linux and Steam Deck, repeat the solo and blocked-mode tests.
+  Check the loading screen, save notices and key bindings. Confirm Back
+  preserves a disposable slot and Delete removes only that slot.
 - For unexpected behavior, include the section, difficulty, action and
   relevant `manual saves:` lines from `userdata/k3xpc.log` on a normal launch.
   Copy those lines before the next launch.
