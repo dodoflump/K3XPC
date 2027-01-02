@@ -37,7 +37,7 @@ template <SpuFn Loop, SpuFn NewBlock, SpuFn Begin, SpuFn Finish> struct Halves {
         const uint32_t one = place(d || !b->next ? b->share : 512), two = d ? place(b->share + d->share) : one; const Regs r(c);
         const auto give = [&](SpuBeside& x, uint32_t end, uint32_t numbers, SpuFn work) { // the part that begins at this place of the list and of the commands, up to `end`, to another thread
             SpuContext& o = *x.c; void* const user = o.user; __builtin_memcpy((void*)&o, (const void*)&c, sizeof o); o.user = user; o.ls = x.ls; __builtin_memcpy(x.ls, ls, kSpuLsSize); set(x.ls, list + TO, end); set(x.ls, writer + LAST, numbers);
-            for (uint32_t k = 0; k < 2; k++) if (const uint32_t s = writer + STARTED + 12 * k; get(ls, s)) { set(ls, s, 0); set(ls, s + 4, 0); set(ls, s + 8, ~0u); } // (the program's own "none, but there may be one")
+            for (uint32_t k = 0; k < 2; k++) if (const uint32_t s = writer + STARTED + 12 * k; get(ls, s)) { set(ls, s, 0); set(ls, s + 4, 0); set(ls, s + 8, 0); } // (the program's own "none, but there may be one". ~0 is its "none, and never one": with both so, it writes down the next block it begins at address 0, where the interrupt's branch stands)
             set(ls, writer + GATE, 0); set(ls, writer + NUMBER, numbers); call<NewBlock>(c, ls, NEW_BLOCK, r, 0x40000000); // the first block of the next part. It leaves a jump in the one before, which that part writes over; and as it knows of no gate, that one stays closed
             set(x.ls, writer + NEXT, get(ls, writer + BLOCK)); set(ls, list + FROM, end); x.start(x, work); };
         const uint32_t piece = (last - number) / (d ? 3 : 2); give(*b, one, number + piece, &first); if (d) give(*d, two, number + 2 * piece, &between);
