@@ -6,6 +6,7 @@
 #include "../../runtime/src/join.h"
 #include "../../runtime/src/net.h"
 #include "../../runtime/src/services.h"
+#include "../../runtime/src/tunnel.h"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <winsock2.h>
@@ -65,8 +66,30 @@ static void write_vectors(const fs::path& d) {
     put(d / "README.txt", "Tickets to test the server's check with, made by K2XPC's services_tests (KZ_TEST_VECTORS). The keys were thrown away.\r\nvectors.json: \"now\" is the time (ms since 1970) to check them at, \"accept\" what the server must say with players.json beside it.\r\nSigned are all bytes before the DER signature, which is the last 70 bytes: header, body, 0x3002 with the signer's id, and the 4 bytes 0008 0046.\r\nThe name in altered_name differs in one bit of its first letter.\r\n");
 }
 
+// What a server says of itself comes from a stranger. Its message is shown or left out; the rest of the answer stays good either way
+static void test_message() {
+    const std::string head = "{\"server_version\": 2, \"entry\": \"open\", \"name\": \"Test\", \"players\": 4, \"matches\": 1", end = "}"; ServerInfo i; auto with = [&](const std::string& json) { i = {}; return server_info_read(head + json + end, i) && i.players == 4 && i.matches == 1 && i.name == "Test"; };
+    CHECK(with("") && i.message.empty(), "a server from before"); CHECK(with(", \"message\": \"See who's on: kxpc.online/players\", \"new\": {\"a\": [1]}") && i.message == "See who's on: kxpc.online/players"); CHECK(with(", \"message\": \"\"") && i.message.empty());
+    const std::string a(120, 'a'), umlaut = "\xC3\xBC"; std::string many; for (int k = 0; k < 120; k++) many += umlaut; CHECK(with(", \"message\": \"" + a + "\"") && i.message == a); CHECK(with(", \"message\": \"" + many + "\"") && i.message == many, "120 letters of two bytes");
+    for (const std::string& bad : { a + "a", many + umlaut, std::string("a\\nb"), std::string("a\\r\\nb"), std::string("a\\tb"), std::string("a\\u0000b"), std::string("a\\u001bb"), std::string("a\x7F"), std::string("a\\u0085b"), std::string("a\\u202eb"), std::string("a\\u200fb"), std::string("a\\u2066b"), std::string("a\\u061cb"), std::string("a\\u200bb"), std::string("a\\ufeffb"), std::string("a\\u2028b"),
+        std::string("a\\u0300\\u0300"), std::string("a\\ue000"), std::string("a\\udb40\\udc41"), std::string(" a"), std::string("a "), std::string(60000, 'x') }) CHECK(with(", \"message\": \"" + bad + "\"") && i.message.empty(), "%.40s", bad.c_str());
+    for (const char* odd : { "1", "-1e9", "true", "null", "[]", "[\"a\"]", "{\"a\": \"b\"}" }) CHECK(with(std::string(", \"message\": ") + odd) && i.message.empty(), "%s", odd);
+    for (const std::string& junk : { std::string(), std::string(60000, '['), std::string(60000, 'x'), std::string(60000, '\0'), head, head + ", \"message\": \"a", head + ", \"message\": \"a\", \"message\": \"b\"}", head + ", \"message\": \"a\nb\"}", std::string("[") + head + "}]", head + ", \"message\": \"\xFF\xFE\"}", head + ", \"message\": \"\xC3\"}", head + ", \"message\": \"\xC0\xAF\"}", head + ", \"message\": \"\xED\xA0\x80\"}" /* not UTF-8 is not JSON */ }) { i = {}; i.players = 7; CHECK(!server_info_read(junk, i) && i.players == 7, "%.40s", junk.c_str()); }
+}
+// A question that is not wanted any more: no connection when that was so before, and not one byte when it came to be so after. Straight to the server and through the tunnel
+static void test_wanted() {
+    WSADATA wsa; WSAStartup(MAKEWORD(2, 2), &wsa); SOCKET s = socket(AF_INET, SOCK_STREAM, 0); sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); a.sin_port = htons(10061);
+    if (bind(s, (sockaddr*)&a, sizeof a) || listen(s, 8)) { printf("wanted: port 10061 is taken, not tried\n"); closesocket(s); return; }
+    auto came = [&](int& bytes) { bytes = 0; fd_set r; FD_ZERO(&r); FD_SET(s, &r); timeval t{ 0, 400000 }; if (select((int)s + 1, &r, nullptr, nullptr, &t) <= 0) return false; const SOCKET k = accept(s, nullptr, nullptr); char b[4096]; DWORD wait = 3000; setsockopt(k, SOL_SOCKET, SO_RCVTIMEO, (char*)&wait, sizeof wait);
+        for (int got; (got = recv(k, b, sizeof b, 0)) > 0;) bytes += got; closesocket(k); return true; };
+    ServerEntry e; e.root = test_root(); e.id = server_id(e.root); e.name = "Test"; e.address = "127.0.0.1"; const std::string tunnel = std::string(64, 'b') + ":10061";
+    for (const bool through : { false, true }) for (const int after : { 0, 1, 1000 }) { // how many times it is still wanted
+        auto left = std::make_shared<std::atomic<int>>(after); const StillWanted wanted = [left] { return (*left)-- > 0; }; ServerInfo i; std::string w; std::thread t([&] { w = server_info(e, i, through ? tunnel_route(e.address, tunnel, wanted) : ServerRoute(), wanted); });
+        int bytes; const bool c = came(bytes); t.join(); CHECK(!w.empty() && !i.version); CHECK(c == (after > 0), "%s, %d", through ? "tunnel" : "straight", after); CHECK((bytes > 0) == (after > 1), "%s, %d: %d bytes", through ? "tunnel" : "straight", after, bytes); int none; CHECK(!came(none), "only one"); }
+    closesocket(s);
+}
 void test_invite(std::atomic<int>& c, std::atomic<int>& f, const fs::path& folder) {
-    checks = &c; failures = &f; const fs::path d = folder / fs::u8path("invite \xC3\xA1rea"); fs::remove_all(d); fs::create_directories(d);
+    checks = &c; failures = &f; test_message(); test_wanted(); const fs::path d = folder / fs::u8path("invite \xC3\xA1rea"); fs::remove_all(d); fs::create_directories(d);
     // keys
     const std::string key = player_key_make(), two = player_key_make(); CHECK(key.size() == 96 && two.size() == 96 && key != two); CHECK(player_key_valid(key)); CHECK(!player_key_valid("")); CHECK(!player_key_valid(std::string(96, 0))); CHECK(!player_key_valid(std::string(96, '\xFF')));
     CHECK(!player_key_valid(key.substr(0, 64) + two.substr(64)), "halves of two keys"); CHECK(player_key_public(key).size() == 128 && player_key_mark(key).size() == 9 && player_key_mark(key)[4] == '-' && player_key_mark(key) == player_key_mark(player_key_public(key)) && player_key_mark(key) != player_key_mark(two)); CHECK(player_key_mark("xy").empty());
