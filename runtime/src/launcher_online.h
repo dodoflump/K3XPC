@@ -44,4 +44,5 @@ void follow();                                     // every tick
 std::wstring key_of_page();                        // everything these pages show that can change
 void texts(const Row& row, const Say& say, const entry::Cell& cell, float& y);
 void main_texts(const Row& row, bool ready);       // on the game's page
+std::wstring host_message();                       // SERVER MSG there, the last of its rows: two lines at most, and only where there is room left. Somebody else's words: to read, never a link
 }

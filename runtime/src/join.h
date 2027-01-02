@@ -15,11 +15,15 @@ struct ServerInfo {
     int version = 0; std::string name, who, rules; bool open = false; // who: "operator" of the server
     int players = -1, matches = -1;                                   // online now; -1: it does not say
     std::string tunnel;                                               // the key of its tunnel, as in an entry; empty: it has none, or is too old to say
+    std::string message;                                              // the host's word to who plays there, one line; only shown, never opened or copied. Empty: none, or one that may not be shown
     int waiting = 0, hours[24] = {}; int64_t last = 0;                // launchers that wait for other players; for each hour of the day, UTC, on how many of the last seven days somebody was here; when that was the last time, 0: not known
 };
+extern std::string client_says;                                       // "K3XPC 1.3.1": said with every request, so that a host knows which versions are about. Set once, before the first of them; empty: nothing is said
+bool server_info_read(const std::string& answer, ServerInfo& i);       // what a server said of itself; false: it cannot be read
 // Another way to the server than a connection to its address, for the tunnel: gives a connected socket for a port of the server, or ~0 and a sentence. Empty: straight to it, port 10061
 using ServerRoute = std::function<uintptr_t(uint16_t port, std::string& wrong)>;
-std::string server_info(const ServerEntry& e, ServerInfo& i, const ServerRoute& route = {});
+using StillWanted = std::function<bool()>; // looked at on the asking thread right before it connects, and each time before it sends; false: it stops there, and its answer is of no use. The route has one of its own (tunnel_route)
+std::string server_info(const ServerEntry& e, ServerInfo& i, const ServerRoute& route = {}, const StillWanted& wanted = {});
 // An open match as its server tells it: what the game's own list has of one. The numbers are the ones the game's filters compare (server_browse.h); state: its settings, in the game's own form
 struct OpenMatch { uint32_t id = 0, players = 0, least = 0, most = 0, level = 0, skill = 0, rules = 0, field[8] = {}; std::string name, state; bool locked = false; };
 // server_info with the matches. listed: it gave them. Not when it is an older server, which has the numbers alone, or one for invited players, which tells its players only (tunnel_player_route)

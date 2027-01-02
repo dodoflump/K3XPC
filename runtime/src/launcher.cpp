@@ -119,6 +119,8 @@ struct Ui {
         rt->DrawText(s.c_str(), (UINT32)s.size(), f, r, b, D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
     D2D1_SIZE_F measure(const std::wstring& s, IDWriteTextFormat* f, float width) { Com<IDWriteTextLayout> l; DWRITE_TEXT_METRICS m{}; if (SUCCEEDED(dw->CreateTextLayout(s.c_str(), (UINT32)s.size(), f, width, 1000, l.put()))) l->GetMetrics(&m); return { m.widthIncludingTrailingWhitespace, m.height }; }
+    std::wstring two_lines(const std::wstring& s, IDWriteTextFormat* f, float width) { // what does not fit ends with ...
+        const float most = measure(L"X\nX", f, width).height + 1; std::wstring t = s; for (size_t n = s.size(); n && measure(t, f, width).height > most;) { n -= n > 1 && IS_LOW_SURROGATE(s[n - 1]) ? 2 : 1; t = s.substr(0, n) + L"\x2026"; } return t; }
     std::wstring fit(const std::wstring& s, IDWriteTextFormat* f, float width) { // one line: a long path loses its middle, its beginning and its end say more
         if (measure(s, f, 5000).width <= width) return s; for (size_t cut = 1; cut + 8 < s.size(); cut++) { const size_t keep = s.size() - cut, head = keep * 2 / 5; const std::wstring t = s.substr(0, head) + L"\x2026" + s.substr(s.size() - (keep - head)); if (measure(t, f, 5000).width <= width) return t; } return s;
     }
@@ -369,6 +371,7 @@ struct Ui {
             say(L"THREADS: more is faster. Each compiler can use up to 256 MB of memory; AUTO uses as many as the free memory allows.");
         }
         if (!films_said.empty()) row(L"3D FILMS", films_said, films_bad ? BAD : TEXT);
+        if (const std::wstring m = updater.busy() ? L"" : two_lines(online::host_message(), f_value, rx - vx); !m.empty() && y - box.top + std::max(measure(m, f_value, rx - vx).height, 21.f) + 21 <= bottom - 150) row(L"SERVER MSG", m); // when all the others have their place: the panel cannot be higher than this
         }
         }
         need = y + 12 - box.top;

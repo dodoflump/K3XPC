@@ -1,7 +1,7 @@
 # Online play for Killzone 3 (off by default)
 
 The game brings its own online client, as Killzone 2 did: Sony's Medius for sign-in, lobbies and matches, and small XML files (SVO) for the rest. What it needs from the console is sockets, "the network is up", a signed-in identity and a web library.
-Unless it is switched on nothing of this is there and `offline.cpp` answers as before: the program opens no connection for it, and the launcher asks nobody before ONLINE is opened.
+Unless it is switched on nothing of this is there and `offline.cpp` answers as before: the program opens no connection for it, and the launcher asks nobody before ONLINE is opened (once a server is joined: the chosen one, from the start).
 
 Most of it comes from [K2XPC-MP](https://github.com/Palamartchuk/K2XPC-MP) by Palamartchuk (`online/LICENSE.txt`), and is the same as online play in K2XPC. What the messages of Killzone 3 look like was written down by
 [Project Helghast](https://github.com/undecuple/project-helghast) (`port/net/rt_capture.c`, MIT). K3XPC has no server in it.
@@ -30,6 +30,8 @@ A save from a PS3 has there what was once earned on Sony's servers. The first si
 
 ## Settings
 - **ONLINE is off** until somebody joins a server, and ONLINE PLAY: OFF switches it off again. Then neither the launcher nor the game opens a connection to a server.
+- **On the first page** of the launcher, while ONLINE is on, NOW says how many are on the chosen server, asked every 15 seconds (`/k2mp/info`; nothing is said of who asks but the version). Switched off, it asks nothing more, and an answer that is still on its way is thrown away; the same with another server and at the end of the launcher. SERVER MSG is a message from the server's host (`message`, up to 120 characters), two lines at most and only where there is room left. It is a stranger's text: only shown, never a link and never copied, and left out when it has anything invisible in it, line breaks or signs that turn the direction (`message_fits` in `join.cpp`).
+- **The launcher says its version** to a server (`Client: K3XPC 1.3.1`), from the program's own version details, so that hosts know which ones are about. Anybody can say anything there, so nothing hangs on it. Whether the two fit together is `server_version`.
 - **Public servers** are in `online/server.txt` of this repository, one link in each line. The launcher reads it from raw.githubusercontent.com when somebody who has no server opens ONLINE (so GitHub sees the player's address, and the servers on the list do too), and offers the first server that answers. It keeps a copy
   (`userdata/servers_public.txt`) for when the file cannot be reached. It is the only place that names a server: nobody's address is in the program.
 - `userdata/player.cfg` has the name and its key, sealed for this Windows user; `servers.json` the servers. One of them that cannot be used is left out and stays in the file, the others work; a list that cannot be read is not written over. `online.cfg` and `online_root.der` are written before each start for the game.

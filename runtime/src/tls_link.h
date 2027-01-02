@@ -15,23 +15,25 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <string>
 
 inline std::string tls_hex(const void* p, size_t n) { std::string s; for (size_t i = 0; i < n; i++) { const uint8_t b = ((const uint8_t*)p)[i]; s += "0123456789abcdef"[b >> 4]; s += "0123456789abcdef"[b & 15]; } return s; }
 // ---- the connection: TLS by Windows. Every step has its time limit; false: over
 struct Link {
     SOCKET s = INVALID_SOCKET; CredHandle cred{}; CtxtHandle ctx{}; bool have_cred = false, have_ctx = false; SecPkgContext_StreamSizes sizes{}; std::string raw, plain; ULONGLONG until = GetTickCount64() + 15000;
+    std::function<bool()> wanted; bool over() const { return wanted && !wanted(); } // not wanted any more: no new connection, and nothing is sent
     ~Link() { if (have_ctx) DeleteSecurityContext(&ctx); if (have_cred) FreeCredentialsHandle(&cred); if (s != INVALID_SOCKET) closesocket(s); }
     bool ready(bool write) { const ULONGLONG now = GetTickCount64(); if (now >= until) return false; const long ms = (long)(until - now); timeval t{ ms / 1000, ms % 1000 * 1000 }; fd_set f, bad; FD_ZERO(&f); FD_SET(s, &f); bad = f;
         return select(0, write ? nullptr : &f, write ? &f : nullptr, &bad, &t) > 0 && FD_ISSET(s, &f); }
     bool open(const std::string& host, const std::string& port) {
         addrinfo hint{}, *all = nullptr; hint.ai_family = AF_UNSPEC; hint.ai_socktype = SOCK_STREAM; if (getaddrinfo(host.c_str(), port.c_str(), &hint, &all)) return false;
-        for (addrinfo* a = all; a; a = a->ai_next) { // at most five seconds each
+        for (addrinfo* a = all; a && !over(); a = a->ai_next) { // at most five seconds each
             s = socket(a->ai_family, a->ai_socktype, a->ai_protocol); if (s == INVALID_SOCKET) continue; u_long nb = 1; ioctlsocket(s, FIONBIO, &nb);
             const ULONGLONG end = until; until = std::min(end, GetTickCount64() + 5000); const bool ok = !connect(s, a->ai_addr, (int)a->ai_addrlen) || (WSAGetLastError() == WSAEWOULDBLOCK && ready(true)); until = end;
             if (ok) break; closesocket(s); s = INVALID_SOCKET; }
         freeaddrinfo(all); return s != INVALID_SOCKET; }
-    bool put(const char* p, size_t n) { while (n) { if (!ready(true)) return false; const int k = send(s, p, (int)n, 0); if (k <= 0) return false; p += k; n -= (size_t)k; } return true; }
+    bool put(const char* p, size_t n) { while (n) { if (!ready(true) || over()) return false; const int k = send(s, p, (int)n, 0); if (k <= 0) return false; p += k; n -= (size_t)k; } return true; }
     bool get() { char b[8192]; if (!ready(false)) return false; const int k = recv(s, b, sizeof b, 0); if (k <= 0) return false; raw.append(b, (size_t)k); return true; }
     bool secure(const std::string& host) {
         SCHANNEL_CRED c{}; c.dwVersion = SCHANNEL_CRED_VERSION; c.dwFlags = SCH_CRED_MANUAL_CRED_VALIDATION | SCH_CRED_NO_DEFAULT_CREDS | SCH_USE_STRONG_CRYPTO; // the certificate is checked by its pin

@@ -18,8 +18,8 @@ static bool signed_by(PCCERT_CONTEXT c, const std::string& root) {
         && CryptVerifyCertificateSignatureEx(0, X509_ASN_ENCODING, CRYPT_VERIFY_CERT_SIGN_SUBJECT_CERT, (void*)c, CRYPT_VERIFY_CERT_SIGN_ISSUER_CERT, (void*)r, 0, nullptr); CertFreeCertificateContext(r); return ok;
 }
 // One request, one answer. check: is it the right server? Before that nothing is sent
-template<class F> static std::string ask(const std::string& who, const std::string& address, const ServerRoute& route, const std::string& request, std::string& body, F&& check, bool* unknown = nullptr) {
-    Sockets w; if (!w.ok) return BY_SYSTEM("Windows sockets do not start.", "The network cannot be used."); Link l;
+template<class F> static std::string ask(const std::string& who, const std::string& address, const ServerRoute& route, const std::string& request, std::string& body, F&& check, bool* unknown = nullptr, const StillWanted& wanted = {}) {
+    Sockets w; if (!w.ok) return BY_SYSTEM("Windows sockets do not start.", "The network cannot be used."); Link l; l.wanted = wanted;
     if (route) { std::string wrong; l.s = (SOCKET)route(kPort, wrong); if (l.s == INVALID_SOCKET) return wrong.empty() ? who + "cannot be reached." : wrong; u_long nb = 1; ioctlsocket(l.s, FIONBIO, &nb); }
     else if (!l.open(address, std::to_string(kPort))) return who + "cannot be reached. Is it running, and is its address right?";
     if (!l.secure(address)) return who + "answers, but not as a server of this kind. It may be an older one.";
@@ -30,27 +30,35 @@ template<class F> static std::string ask(const std::string& who, const std::stri
     const size_t at = h.find("\r\nContent-Length: "); size_t n = 0; if (at == h.npos) return who + "gave an answer that cannot be read."; for (size_t i = at + 18; h[i] >= '0' && h[i] <= '9' && n <= 65536; i++) n = n * 10 + (size_t)(h[i] - '0');
     if (n > 65536 || !l.read(n, body)) return who + "gave an answer that cannot be read."; return {};
 }
+std::string client_says;
+static std::string client_line() { // letters, digits, dot and space, as the server takes it
+    if (client_says.empty() || client_says.size() > 32 || client_says.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789. ") != client_says.npos) return {}; return "Client: " + client_says + "\r\n"; }
 static std::string get(const std::string& path, const std::string& body = {}) {
-    return (body.empty() ? "GET " : "POST ") + path + " HTTP/1.1\r\nHost: k2mp\r\nConnection: close\r\n" + (body.empty() ? "" : "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n") + "\r\n" + body; }
+    return (body.empty() ? "GET " : "POST ") + path + " HTTP/1.1\r\nHost: k2mp\r\nConnection: close\r\n" + client_line() + (body.empty() ? "" : "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n") + "\r\n" + body; }
 
 static bool said(const Json& j, const char* k, std::string& to, size_t most) { const Json* v = j.at(k); if (!v) return true; to = v->s; return v->kind == Json::text && shown_name(to, most); }
+// The server's message: what may be shown, in one line, and no signs that are stacked on the letter before them, which would reach into the lines above
+static bool message_fits(const std::string& s) {
+    if (!shown_name(s, 120)) return false; uint32_t c; for (size_t at = 0; at < s.size();) if (!utf8_next(s, at, c) || (c >= 0x300 && c <= 0x36F) || (c >= 0x483 && c <= 0x489) || (c >= 0x1AB0 && c <= 0x1AFF) || (c >= 0x1DC0 && c <= 0x1DFF) || (c >= 0x20D0 && c <= 0x20FF) || (c >= 0xFE20 && c <= 0xFE2F)) return false; return true; }
 static bool info_of(const Json& j, ServerInfo& i) {
     int64_t n; const Json* v = j.at("server_version"), * e = j.at("entry"); if (!v || !json_whole(*v, n) || n < 1 || n > 1000000) return false; i.version = (int)n;
     if (!said(j, "name", i.name, 40) || !said(j, "operator", i.who, 40) || !said(j, "rules", i.rules, 300) || !e || e->kind != Json::text) return false; i.open = e->s == "open";
     if (const Json* t = j.at("tunnel")) { if (t->kind != Json::text || t->s.size() > 80) return false; i.tunnel = lower(t->s); }
     for (auto [k, to] : { std::pair{ "players", &i.players }, std::pair{ "matches", &i.matches } }) if (const Json* x = j.at(k)) { if (!json_whole(*x, n) || n > 1000000) return false; *to = (int)n; }
+    if (const Json* x = j.at("message"); x && x->kind == Json::text && message_fits(x->s)) i.message = x->s; // the same: without it the rest is as good
     if (const Json* x = j.at("waiting"); x && json_whole(*x, n) && n >= 0) i.waiting = (int)std::min<int64_t>(n, 1000); if (const Json* x = j.at("last"); x && json_whole(*x, n) && n > 0) i.last = n; // only said to the player: a strange one is left out
     if (const Json* x = j.at("hours"); x && x->kind == Json::list && x->l.size() == 24) for (int k = 0; k < 24; k++) i.hours[k] = json_whole(x->l[k], n) && n > 0 && n <= 7 ? (int)n : 0; return true;
 }
+bool server_info_read(const std::string& b, ServerInfo& i) { Json j; ServerInfo r; if (!json_read(b, j) || !info_of(j, r)) return false; i = r; return true; }
 static std::string version_problem(const std::string& who, int theirs) {
     return theirs == kServerVersion ? "" : theirs > kServerVersion ? who + "is newer than this K2XPC. Get the new version of K2XPC." : who + "is older than this K2XPC. Its host has to get the new version."; }
 
-static std::string info_from(const std::string& path, const ServerEntry& e, ServerInfo& i, const ServerRoute& route) {
+static std::string info_from(const std::string& path, const ServerEntry& e, ServerInfo& i, const ServerRoute& route, const StillWanted& wanted = {}) {
     i = {}; if (std::string w = server_entry_check(e); !w.empty()) return w; const std::string who = called(e); std::string b;
-    if (std::string w = ask(who, e.address, route, get(path), b, [&](PCCERT_CONTEXT c) { return signed_by(c, e.root) ? std::string() : who + "is not the one this entry is for: its certificate is another one. Ask the host for a new invitation."; }); !w.empty()) return w;
-    Json j; ServerInfo r; if (!json_read(b, j) || !info_of(j, r)) return who + "gave an answer that cannot be read."; i = r; return version_problem(who, r.version);
+    if (std::string w = ask(who, e.address, route, get(path), b, [&](PCCERT_CONTEXT c) { return signed_by(c, e.root) ? std::string() : who + "is not the one this entry is for: its certificate is another one. Ask the host for a new invitation."; }, nullptr, wanted); !w.empty()) return w;
+    if (!server_info_read(b, i)) return who + "gave an answer that cannot be read."; return version_problem(who, i.version);
 }
-std::string server_info(const ServerEntry& e, ServerInfo& i, const ServerRoute& route) { return info_from("/k2mp/info", e, i, route); }
+std::string server_info(const ServerEntry& e, ServerInfo& i, const ServerRoute& route, const StillWanted& wanted) { return info_from("/k2mp/info", e, i, route, wanted); }
 std::string server_wait(const ServerEntry& e, const std::string& id, ServerInfo& i, const ServerRoute& route) { return info_from("/k2mp/wait/" + id, e, i, route); }
 static bool match_of(const Json& j, OpenMatch& m) { // nothing of it is used unless all of it is as it should be
     auto num = [&](const char* k, uint32_t& to, int64_t most) { int64_t n; const Json* v = j.at(k); if (!v || !json_whole(*v, n) || n > most) return false; to = (uint32_t)n; return true; }; const Json* name = j.at("name"), * state = j.at("state"), * lock = j.at("lock"), * f = j.at("fields");
